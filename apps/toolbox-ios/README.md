@@ -24,9 +24,11 @@
 
 **維護交接**　iPhone 工具箱請從 `claude/toolbox-ios` 拉取最新版。分頁入口在 `Toolbox/ToolboxApp.swift`，藍牙、導航畫面與協定共用碼在 [apps/watch-link-ios](../watch-link-ios)。Watch7 端與獨立版在[橋接分支](https://github.com/chunyen627-afk/mobile-apps/tree/claude/watch7-bridge)；若修改藍牙訊息格式，請同步檢查兩端相容性。
 
-整合程式提交為 `4a5e4b8`。iPhone 模擬器 328 項 XCTest 通過，iPad 模擬器與裝置版 IPA 封裝也通過。這版交付未簽署 IPA，尚未收到工具箱版實機安裝或道路改道驗收結果。[建置與測試紀錄](https://github.com/chunyen627-afk/mobile-apps/actions/runs/46144782087)
+整合程式提交為 `4a5e4b8`。iPhone 模擬器 328 項 XCTest 通過，iPad 模擬器與裝置版 IPA 封裝也通過。這版交付未簽署 IPA。[建置與測試紀錄](https://github.com/chunyen627-afk/mobile-apps/actions/runs/46144782087)
 
 用原本簽署工具箱的帳號與識別碼覆蓋更新。第一次點「手錶連結」才啟動藍牙；需要行程時才開放行事曆權限。從「手錶連結 → 導航」設定自己的 Google Navigation SDK 金鑰並開始導航，手錶透過原有橋接顯示下一個轉彎與距離。切換分頁時會保留連線與導航。若金鑰限制 iOS App，請填入工具箱簽署後的 Bundle ID。實際道路導航須用自己的金鑰及配對手錶驗證。
+
+2026-11-28 實機紀錄：工具箱 0.7.0 與 Watch7 橋接 0.3.0 已完成首次天氣同步。當時手錶能收到 iPhone 的系統通知，也掃到同一支已配對手機廣播的工具箱 UUID，但已探索的 9 個 GATT 服務裡沒有工具箱。針對該手機更新手錶的服務快取後重新探索，取得 10 個服務，其中包含工具箱。手動同步後，手錶天氣與手機資料一致。此次使用診斷工具更新快取；目前正式版的「重新連線」在已連線狀態會直接返回。實際路線的轉彎、改道與背景導航仍待實測。
 
 ## 安裝與資料
 
