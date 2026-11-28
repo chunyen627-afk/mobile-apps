@@ -128,6 +128,20 @@ class AncsTest {
         assertEquals(1, r.KEY_VOLUME_UP)
     }
 
+    @Test fun sketchLayoutKeepsRouteInsideTheView() {
+        val points = intArrayOf(0, 0, 0, 40, 30, 40, 30, 90)
+        val layout = io.github.chunyen627afk.watch7bridge.SketchLayout.fit(points, 200f, 160f, 10f)
+        for (i in 0 until points.size / 2) {
+            val x = layout.x(points[i * 2])
+            val y = layout.y(points[i * 2 + 1])
+            assertTrue("x=$x", x >= 9.9f && x <= 190.1f)
+            assertTrue("y=$y", y >= 9.9f && y <= 150.1f)
+        }
+        // 往上走的點要畫在比較上面（y 較小），往右的點 x 較大
+        assertTrue(layout.y(40) < layout.y(0))
+        assertTrue(layout.x(30) > layout.x(0))
+    }
+
     @Test fun amsRoundTrip() {
         assertArrayEquals(bytes(2, 0, 2), Ams.buildSubscribe(Ams.ENTITY_TRACK, Ams.TRACK_ARTIST, Ams.TRACK_TITLE))
         val u = Ams.parseUpdate(bytes(2, 2, 0) + "歌名".toByteArray())!!

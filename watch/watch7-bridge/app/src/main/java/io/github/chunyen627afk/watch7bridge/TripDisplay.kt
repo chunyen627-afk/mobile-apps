@@ -28,6 +28,9 @@ internal class TripDisplay(private val context: Context) {
     private var panel: LinearLayout? = null
     private var distance: TextView? = null
     private var detail: TextView? = null
+    private var sketch: RouteSketchView? = null
+    private var lastPath = IntArray(0)
+    private var lastTurn = IntArray(0)
     private var tripId: String? = null
     private var minimized = false
     private var lastHeading = ""
@@ -68,13 +71,22 @@ internal class TripDisplay(private val context: Context) {
             val note = NotificationCompat.Builder(context, "nav")
                 .setSmallIcon(R.drawable.ic_link).setOngoing(true).setOnlyAlertOnce(true)
                 .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
-                .setContentTitle(heading.ifEmpty { "Google 地圖導航" }).setContentText(text).setContentIntent(open)
+                .setContentTitle(heading.ifEmpty { "導航" }).setContentText(text).setContentIntent(open)
             notifications.notify("phone-trip", 4, note.build())
         }
+        lastPath = ints(msg.optJSONArray("path"))
+        lastTurn = ints(msg.optJSONArray("turn"))
         if (!minimized) showPanel()
         distance?.text = lastHeading
         detail?.text = lastText
+        sketch?.apply {
+            visibility = if (lastPath.size >= 4) android.view.View.VISIBLE else android.view.View.GONE
+            set(lastPath, lastTurn)
+        }
     }
+
+    private fun ints(array: org.json.JSONArray?): IntArray =
+        if (array == null) IntArray(0) else IntArray(array.length()) { array.optInt(it) }
 
     private fun showPanel() {
         if (panel != null || !Settings.canDrawOverlays(context)) return
@@ -91,9 +103,15 @@ internal class TripDisplay(private val context: Context) {
             gravity = Gravity.CENTER
             root.addView(this)
         }
-        label(12f, Color.LTGRAY).text = "Google 地圖"
-        distance = label(30f, Color.WHITE).apply { text = lastHeading }
-        detail = label(16f, Color.WHITE).apply { text = lastText; maxLines = 4 }
+        distance = label(26f, Color.WHITE).apply { text = lastHeading }
+        sketch = RouteSketchView(context).apply {
+            val side = (150 * resources.displayMetrics.density).toInt()
+            layoutParams = LinearLayout.LayoutParams(side, (side * 0.8f).toInt())
+            visibility = if (lastPath.size >= 4) android.view.View.VISIBLE else android.view.View.GONE
+            set(lastPath, lastTurn)
+            root.addView(this)
+        }
+        detail = label(14f, Color.WHITE).apply { text = lastText; maxLines = 2 }
         root.addView(Button(context).apply {
             text = "收合"
             setOnClickListener { minimized = true; removePanel() }
@@ -119,6 +137,7 @@ internal class TripDisplay(private val context: Context) {
         panel = null
         distance = null
         detail = null
+        sketch = null
     }
 
     fun clear() {
@@ -129,5 +148,7 @@ internal class TripDisplay(private val context: Context) {
         minimized = false
         lastHeading = ""
         lastText = ""
+        lastPath = IntArray(0)
+        lastTurn = IntArray(0)
     }
 }
