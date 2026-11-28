@@ -93,6 +93,26 @@ final class WatchLinkModel: ObservableObject {
 
     var recentSteps: [Int] { StepHistory.recent(stepHistory, days: 7, today: Date(), calendar: .current) }
 
+    private let transcriber = VoiceTranscriber()
+
+    /// 手錶送來一段錄音：在 iPhone 辨識成文字，再決定要導航去哪裡或結束導航。
+    private func handleVoice(_ audio: Data) {
+        appleTrip.voicePending()
+        transcriber.transcribe(audio) { [weak self] text, problem in
+            guard let self else { return }
+            guard let text, let request = VoiceQuery.request(text) else {
+                self.appleTrip.voiceFailed(problem ?? "沒聽清楚，請再說一次")
+                return
+            }
+            switch request {
+            case .stop:
+                if self.appleTrip.active { self.appleTrip.stop() }
+            case .go(let place):
+                self.appleTrip.startByVoice(query: place, mode: "scooter")
+            }
+        }
+    }
+
     private func handle(_ message: WatchMessage) {
         switch message {
         case .status(let status):
@@ -105,6 +125,8 @@ final class WatchLinkModel: ObservableObject {
             appleTrip.startByVoice(query: query, mode: mode)
         case .stopNavigation:
             if appleTrip.active { appleTrip.stop() }
+        case .voice(let audio):
+            handleVoice(audio)
         case .sync:
             break
         }

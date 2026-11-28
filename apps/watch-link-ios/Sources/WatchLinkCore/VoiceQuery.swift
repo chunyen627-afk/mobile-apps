@@ -31,3 +31,28 @@ public enum VoiceQuery {
         return (text, nearest)
     }
 }
+
+/// 一句話的意思：結束導航，或前往某處。
+public enum VoiceRequest: Equatable {
+    case stop
+    case go(String)
+}
+
+extension VoiceQuery {
+    private static let stopWords = ["結束導航", "停止導航", "取消導航", "不用導航", "關閉導航"]
+    private static let goPrefixes = ["幫我導航到", "幫我導航去", "導航到", "導航去", "帶我去", "帶我到",
+                                     "我要去", "我要到", "我想去", "我想到", "去", "到"]
+
+    /// 去掉句子頭尾的標點與「導航到」這類開頭。聽不出內容時回傳 nil。
+    public static func request(_ heard: String) -> VoiceRequest? {
+        var text = heard.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        if text.isEmpty { return nil }
+        if stopWords.contains(where: { text.contains($0) }) { return .stop }
+        for prefix in goPrefixes where text.hasPrefix(prefix) && text.count > prefix.count {
+            text.removeFirst(prefix.count)
+            break
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : .go(text)
+    }
+}

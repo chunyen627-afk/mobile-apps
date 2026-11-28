@@ -161,6 +161,10 @@ private struct AppleTripPanel: View {
                     Button("允許背景定位（對手錶說話導航需要）") { trip.requestBackgroundAccess() }
                         .font(.footnote)
                 }
+                if !trip.speechAllowed {
+                    Button("允許語音辨識（對手錶說話導航需要）") { trip.requestSpeechAccess() }
+                        .font(.footnote)
+                }
                 if !trip.instruction.isEmpty { Text(trip.instruction).font(.footnote) }
             }
             if service.subscribers == 0 { Text("手錶尚未連上，重連後會顯示目前步驟。").font(.footnote) }

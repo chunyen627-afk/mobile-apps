@@ -23,8 +23,15 @@ public enum WatchMessage: Equatable {
     /// 手錶上用語音說出的目的地。
     case navigate(query: String, mode: String)
     case stopNavigation
+    /// 手錶錄下的一段語音（m4a），交給 iPhone 辨識。
+    case voice(Data)
+
+    public static let voiceMagic = Data("W7V1".utf8)
 
     public static func parse(_ data: Data) -> WatchMessage? {
+        if data.count > voiceMagic.count, data.prefix(voiceMagic.count) == voiceMagic {
+            return .voice(Data(data.dropFirst(voiceMagic.count)))
+        }
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let type = object["t"] as? String else { return nil }
         switch type {

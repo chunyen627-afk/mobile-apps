@@ -84,6 +84,20 @@ final class VoiceQueryTests: XCTestCase {
     }
 }
 
+final class VoiceRequestTests: XCTestCase {
+    func testSpokenSentencesAndAudioMessage() {
+        XCTAssertEqual(VoiceQuery.request("導航到台北車站。"), .go("台北車站"))
+        XCTAssertEqual(VoiceQuery.request("帶我去最近的加油站"), .go("最近的加油站"))
+        XCTAssertEqual(VoiceQuery.request("板橋大遠百"), .go("板橋大遠百"))
+        XCTAssertEqual(VoiceQuery.request("去"), .go("去"))
+        XCTAssertEqual(VoiceQuery.request("幫我結束導航！"), .stop)
+        XCTAssertNil(VoiceQuery.request(" 。 "))
+        let audio = Data([0, 1, 2, 0x7B])
+        XCTAssertEqual(WatchMessage.parse(WatchMessage.voiceMagic + audio), .voice(audio))
+        XCTAssertNil(WatchMessage.parse(WatchMessage.voiceMagic))
+    }
+}
+
 final class ContactPayloadTests: XCTestCase {
     func testNormalizesPhoneNumbers() {
         XCTAssertEqual(ContactPayload.normalize("0912-345 678"), "0912345678")
