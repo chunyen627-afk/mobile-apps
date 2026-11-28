@@ -81,6 +81,8 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     private var controlPoint: BluetoothGattCharacteristic? = null
     private var amsRemote: BluetoothGattCharacteristic? = null
     private var companionRx: BluetoothGattCharacteristic? = null
+    private var mtu = 23
+    private var mtuProbe = false
     private val companionIn = Reassembler()
     private val assembler = AttributeAssembler()
     private val pendingEvents = HashMap<Long, AncsEvent>()
@@ -89,6 +91,8 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         class Notify(val ch: BluetoothGattCharacteristic) : Op()
         class Write(val ch: BluetoothGattCharacteristic, val value: ByteArray) : Op()
         class Read(val ch: BluetoothGattCharacteristic) : Op()
+        object Mtu : Op()
+        class Voice(val ch: BluetoothGattCharacteristic, val value: ByteArray) : Op()
     }
 
     private val ops = ArrayDeque<Op>()
@@ -206,6 +210,17 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     fun sendToPhone(json: String): Boolean {
         val rx = companionRx ?: return false
         for (chunk in Framing.split(json.toByteArray(), COMPANION_CHUNK)) enqueue(Op.Write(rx, chunk))
+        return true
+    }
+
+    val canSendToPhone: Boolean get() = companionRx != null
+
+    /** 把一段錄音交給 iPhone 辨識。封包大小依連線實際協商到的 MTU，錄音才不會傳太久。 */
+    fun sendVoice(audio: ByteArray): Boolean {
+        val rx = companionRx ?: return false
+        // iPhone 一連上就會協商大封包，但系統不會主動告訴我們結果；送錄音前問一次（已協商過時不會再佔用無線電）。
+        if (mtu <= 23) ops.add(Op.Mtu)
+        enqueue(Op.Voice(rx, VOICE_MAGIC + audio))
         return true
     }
 
@@ -341,6 +356,8 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         controlPoint = null
         amsRemote = null
         companionRx = null
+        mtu = 23
+        mtuProbe = false
         companionIn.reset()
         ops.clear()
         opBusy = false
@@ -465,7 +482,17 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-            main.post { if (g === gatt && !waitingForFreshServices) g.discoverServices() }
+            Log.i(TAG, "mtu $mtu status=$status")
+            main.post {
+                if (g !== gatt) return@post
+                if (status == BluetoothGatt.GATT_SUCCESS) this@LinkManager.mtu = mtu
+                if (mtuProbe) {
+                    mtuProbe = false
+                    opDone()
+                } else if (!waitingForFreshServices) {
+                    g.discoverServices()
+                }
+            }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
@@ -584,6 +611,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
 
     private val opTimeout = Runnable {
         Log.w(TAG, "gatt operation timed out")
+        mtuProbe = false
         opBusy = false
         pump()
     }
@@ -602,6 +630,20 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
                     op.ch, op.value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
                 ) == BluetoothGatt.GATT_SUCCESS
                 is Op.Read -> g.readCharacteristic(op.ch)
+                Op.Mtu -> {
+                    mtuProbe = g.requestMtu(REQUESTED_MTU)
+                    mtuProbe
+                }
+                is Op.Voice -> {
+                    val size = (mtu - 3).coerceIn(COMPANION_CHUNK, 244)
+                    Log.i(TAG, "voice ${op.value.size} bytes, chunk $size")
+                    val chunks = Framing.split(op.value, size).map { Op.Write(op.ch, it) }
+                    val rest = ArrayList(ops)
+                    ops.clear()
+                    ops.addAll(chunks)
+                    ops.addAll(rest)
+                    false
+                }
             }
             if (ok) {
                 opBusy = true
@@ -624,6 +666,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         private const val OP_TIMEOUT_MS = 5_000L
         private const val SYNC_INTERVAL_MS = 30 * 60_000L
         private const val COMPANION_CHUNK = 20
+        private val VOICE_MAGIC = "W7V1".toByteArray()
         private val SYNC_REQUEST = "{\"t\":\"sync\"}".toByteArray()
 
         val ANCS_SERVICE: UUID = UUID.fromString("7905F431-B5CE-4E99-A40F-4B1E122D00D0")
