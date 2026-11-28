@@ -93,3 +93,38 @@ public enum StepHistory {
         }
     }
 }
+
+/// 送到手錶的聯絡人清單。只帶姓名與電話，讓手錶的電話 App 能顯示來電者名字。
+public struct ContactEntry: Equatable {
+    public var name: String
+    public var phones: [String]
+    public init(name: String, phones: [String]) {
+        self.name = name
+        self.phones = phones
+    }
+}
+
+public enum ContactPayload {
+    /// 只留數字與開頭的加號。
+    public static func normalize(_ phone: String) -> String {
+        var out = ""
+        for (index, ch) in phone.enumerated() {
+            if ch.isASCII, ch.isNumber { out.append(ch) } else if ch == "+", index == 0 || out.isEmpty { out.append(ch) }
+        }
+        return out
+    }
+
+    /// 沒有姓名或沒有電話的略過；最多 `limit` 筆。
+    public static func encode(_ contacts: [ContactEntry], limit: Int = 500) -> Data {
+        var list: [[String: Any]] = []
+        for contact in contacts {
+            let name = contact.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let phones = contact.phones.map(normalize).filter { $0.count >= 3 }
+            guard !name.isEmpty, !phones.isEmpty else { continue }
+            list.append(["n": name, "p": phones])
+            if list.count >= limit { break }
+        }
+        let object: [String: Any] = ["t": "contacts", "list": list]
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
+}

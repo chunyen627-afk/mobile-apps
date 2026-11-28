@@ -1,3 +1,4 @@
+import Contacts
 import EventKit
 import Foundation
 import UIKit
@@ -54,6 +55,8 @@ final class WatchLinkModel: ObservableObject {
         didSet { defaults.set(stepGoal, forKey: "watch.stepGoal") }
     }
     @Published var findingWatch = false
+    @Published var contactsAuthorized = false
+    @Published var contactsMessage: String?
 
     let isDemo: Bool
 
@@ -69,6 +72,7 @@ final class WatchLinkModel: ObservableObject {
             loadDemo()
         } else {
             calendarAuthorized = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+            contactsAuthorized = CNContactStore.authorizationStatus(for: .contacts) == .authorized
             service.snapshotProvider = { [weak self] in
                 await self?.makeSnapshot() ?? Snapshot(nowMs: 0, battery: -1, weather: nil, events: [])
             }
@@ -107,6 +111,35 @@ final class WatchLinkModel: ObservableObject {
         let sent = service.send(PhoneCommand.findWatch(on: on))
         findingWatch = sent && on
         return sent
+    }
+
+    /// 把聯絡人的姓名與電話送到手錶，讓手錶的電話 App 顯示來電者名字。
+    func sendContacts() async {
+        let store = CNContactStore()
+        if !contactsAuthorized {
+            contactsAuthorized = (try? await store.requestAccess(for: .contacts)) ?? false
+        }
+        guard contactsAuthorized else {
+            contactsMessage = "沒有聯絡人權限"
+            return
+        }
+        let entries: [ContactEntry] = await Task.detached { () -> [ContactEntry] in
+            var found: [ContactEntry] = []
+            let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactOrganizationNameKey, CNContactPhoneNumbersKey] as [CNKeyDescriptor]
+            let request = CNContactFetchRequest(keysToFetch: keys)
+            try? store.enumerateContacts(with: request) { contact, _ in
+                let person = (contact.familyName + contact.givenName).trimmingCharacters(in: .whitespaces)
+                let name = person.isEmpty ? contact.organizationName : person
+                found.append(ContactEntry(name: name, phones: contact.phoneNumbers.map { $0.value.stringValue }))
+            }
+            return found
+        }.value
+        let usable = entries.filter { !$0.name.isEmpty && !$0.phones.isEmpty }.count
+        if service.send(ContactPayload.encode(entries)) {
+            contactsMessage = "已送出 \(min(usable, 500)) 位聯絡人，請在手錶上允許寫入"
+        } else {
+            contactsMessage = "手錶沒有連線，尚未送出"
+        }
     }
 
     /// 手錶在找這支 iPhone：以通知鈴聲提醒。靜音或專注模式下系統可能不出聲。

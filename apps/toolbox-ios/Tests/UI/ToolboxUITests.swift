@@ -84,6 +84,22 @@ final class ToolboxUITests: XCTestCase {
         XCTAssertTrue(albumStart.waitForExistence(timeout: 10))
     }
 
+    func testWatchDashboardShowsDeviceActivityAndWeather() {
+        app.launchArguments.append("-uiTestDemo")
+        app.launch()
+        XCTAssertTrue(albumStart.waitForExistence(timeout: 60))
+        tab("手錶連結").tap()
+        let steps = app.descendants(matching: .any).matching(identifier: "watch-steps").firstMatch
+        XCTAssertTrue(steps.waitForExistence(timeout: 15), "activity card missing")
+        snapshot("09-toolbox-watch-dashboard")
+        XCTAssertTrue(steps.label.contains("5230"), "demo steps not shown: \(steps.label)")
+        let battery = app.descendants(matching: .any).matching(identifier: "watch-battery").firstMatch
+        XCTAssertTrue(battery.exists && battery.label.contains("76%"), "demo watch battery not shown")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "find-watch").firstMatch.exists, "find watch tile missing")
+        app.swipeUp()
+        snapshot("10-toolbox-watch-dashboard-lower")
+    }
+
     func test02SwitchingKeepsEachToolsScreen() throws {
         app.launch()
         XCTAssertTrue(albumStart.waitForExistence(timeout: 60), "album did not open first")

@@ -15,6 +15,9 @@ struct WatchLinkContentView: View {
                     deviceCard
                     activityCard
                     actionTiles
+                    if let message = model.contactsMessage {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
                     weatherCard
                     calendarCard
                     Text("工具箱要留在背景，手錶才要得到資料；請不要從多工畫面把它滑掉。資料只經由藍牙送到已配對的手錶，天氣來自 Open-Meteo。")
@@ -155,6 +158,14 @@ struct WatchLinkContentView: View {
                 tile("更新天氣", "cloud.sun.fill", .orange)
             }
             .disabled(model.isDemo)
+
+            Button {
+                Task { await model.sendContacts() }
+            } label: {
+                tile("同步聯絡人", "person.crop.circle.badge.checkmark", .purple)
+            }
+            .disabled(model.isDemo)
+            .accessibilityIdentifier("sync-contacts")
 
             tile("已同步 \(service.syncCount) 次", "arrow.triangle.2.circlepath", .gray)
         }

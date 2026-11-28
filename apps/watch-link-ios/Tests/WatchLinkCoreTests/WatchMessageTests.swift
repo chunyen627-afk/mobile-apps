@@ -55,3 +55,28 @@ final class WatchMessageTests: XCTestCase {
         XCTAssertEqual(StepHistory.recent(history, days: 3, today: date(2026, 11, 28), calendar: calendar), [8000, 12000, 500])
     }
 }
+
+final class ContactPayloadTests: XCTestCase {
+    func testNormalizesPhoneNumbers() {
+        XCTAssertEqual(ContactPayload.normalize("0912-345 678"), "0912345678")
+        XCTAssertEqual(ContactPayload.normalize("+886 (912) 345-678"), "+886912345678")
+        XCTAssertEqual(ContactPayload.normalize("分機"), "")
+    }
+
+    func testEncodeSkipsIncompleteContactsAndHonoursLimit() throws {
+        let data = ContactPayload.encode([
+            ContactEntry(name: "王小明", phones: ["0912-345-678", ""]),
+            ContactEntry(name: "  ", phones: ["0911111111"]),
+            ContactEntry(name: "沒有電話", phones: []),
+            ContactEntry(name: "陳大文", phones: ["02 2345 6789"]),
+            ContactEntry(name: "超過上限", phones: ["0933333333"]),
+        ], limit: 2)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(object?["t"] as? String, "contacts")
+        let list = object?["list"] as? [[String: Any]]
+        XCTAssertEqual(list?.count, 2)
+        XCTAssertEqual(list?.first?["n"] as? String, "王小明")
+        XCTAssertEqual(list?.first?["p"] as? [String], ["0912345678"])
+        XCTAssertEqual(list?.last?["n"] as? String, "陳大文")
+    }
+}
