@@ -95,21 +95,12 @@ final class WatchLinkModel: ObservableObject {
 
     private let transcriber = VoiceTranscriber()
 
-    /// 手錶送來一段錄音：在 iPhone 辨識成文字，再決定要導航去哪裡或結束導航。
+    /// 手錶送來一段錄音：在 iPhone 辨識成文字後傳回手錶，由使用者在手錶上確認或重講。
+    /// 確認後手錶會另外送 navigate 訊息，這裡不直接開始導航。
     private func handleVoice(_ audio: Data) {
-        appleTrip.voicePending()
         transcriber.transcribe(audio) { [weak self] text, problem in
             guard let self else { return }
-            guard let text, let request = VoiceQuery.request(text) else {
-                self.appleTrip.voiceFailed(problem ?? "沒聽清楚，請再說一次")
-                return
-            }
-            switch request {
-            case .stop:
-                if self.appleTrip.active { self.appleTrip.stop() }
-            case .go(let place):
-                self.appleTrip.startByVoice(query: place, mode: "scooter")
-            }
+            self.service.send(PhoneCommand.heard(text: text ?? "", problem: problem ?? ""))
         }
     }
 

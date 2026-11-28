@@ -95,6 +95,10 @@ final class VoiceRequestTests: XCTestCase {
         let audio = Data([0, 1, 2, 0x7B])
         XCTAssertEqual(WatchMessage.parse(WatchMessage.voiceMagic + audio), .voice(audio))
         XCTAssertNil(WatchMessage.parse(WatchMessage.voiceMagic))
+        XCTAssertEqual(String(decoding: PhoneCommand.heard(text: "去\"A\"店"), as: UTF8.self),
+                       "{\"t\":\"heard\",\"text\":\"去\\\"A\\\"店\"}")
+        XCTAssertEqual(String(decoding: PhoneCommand.heard(text: "", problem: "沒聽清楚"), as: UTF8.self),
+                       "{\"error\":\"沒聽清楚\",\"t\":\"heard\",\"text\":\"\"}")
     }
 }
 

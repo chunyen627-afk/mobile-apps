@@ -42,7 +42,6 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
     private var sketch: RouteSketch?
     private var pendingVoice: (query: String, nearest: Bool)?
     private var resolving = false
-    private var placeholder = false
 
     @Published var query = ""
     @Published private(set) var results: [Place] = []
@@ -94,31 +93,6 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
 
     func requestSpeechAccess() {
         VoiceTranscriber.requestAccess { [weak self] allowed in self?.speechAllowed = allowed }
-    }
-
-    /// 收到手錶的錄音、還在辨識：先讓手錶顯示進度。已經在導航時不打斷畫面。
-    func voicePending() {
-        guard !active else { return }
-        placeholder = true
-        tripID = UUID()
-        active = true
-        update("routing", "正在辨識語音")
-    }
-
-    /// 辨識失敗：在手錶上顯示原因幾秒。已經在導航時維持原本的導航。
-    func voiceFailed(_ text: String) {
-        guard placeholder || !active else { return }
-        if !active {
-            tripID = UUID()
-            active = true
-        }
-        placeholder = true
-        update("routing", text)
-        let id = tripID
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self, self.placeholder, self.tripID == id else { return }
-            self.stop()
-        }
     }
 
     /// 手錶或 Siri 用語音送來目的地：先取得目前位置，再以該位置搜尋。
@@ -217,7 +191,6 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
         sketch = nil
         pendingVoice = nil
         resolving = false
-        placeholder = false
         update("ended", text)
         tripID = nil
         steps = []

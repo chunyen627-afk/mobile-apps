@@ -60,6 +60,13 @@ public enum WatchMessage: Equatable {
 
 /// iPhone 送到手錶的指令。
 public enum PhoneCommand {
+    /// 把辨識到的文字傳回手錶，讓使用者確認或重講。辨識失敗時 `text` 為空、`problem` 是原因。
+    public static func heard(text: String, problem: String = "") -> Data {
+        var object: [String: Any] = ["t": "heard", "text": text]
+        if !problem.isEmpty { object["error"] = problem }
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+    }
+
     public static func findWatch(on: Bool) -> Data {
         Data("{\"t\":\"find\",\"on\":\(on ? "true" : "false")}".utf8)
     }
