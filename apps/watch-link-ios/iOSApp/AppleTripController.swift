@@ -132,7 +132,10 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
         pendingVoice = parsed
         tripID = UUID()
         active = true
-        update("routing", parsed.nearest ? "正在找最近的\(parsed.query)" : "正在搜尋「\(parsed.query)」")
+        // 先把聽到的原句顯示在手錶上，辨識錯了使用者才看得出來
+        update("routing", parsed.nearest ? "聽到「\(text)」
+找最近的\(parsed.query)" : "聽到「\(text)」
+搜尋中")
         authorizeAndBegin()
     }
 
@@ -161,7 +164,9 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
             }
             let name = item.name ?? pending.query
             self.destination = Place(name: name, detail: item.placemark.title ?? "", coordinate: item.placemark.coordinate)
-            self.update("routing", "前往 \(name)")
+            let detail = item.placemark.title ?? ""
+            self.update("routing", detail.isEmpty ? "前往 \(name)" : "前往 \(name)
+\(detail)")
             self.route(from: here.coordinate)
         }
     }
