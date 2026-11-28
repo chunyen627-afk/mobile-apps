@@ -94,7 +94,7 @@ final class ToolboxUITests: XCTestCase {
         let steps = app.descendants(matching: .any).matching(identifier: "watch-steps").firstMatch
         XCTAssertTrue(steps.waitForExistence(timeout: 15), "activity card missing")
         snapshot("09-toolbox-watch-dashboard")
-        XCTAssertTrue(steps.label.contains("5230"), "demo steps not shown: \(steps.label)")
+        XCTAssertTrue(steps.label.replacingOccurrences(of: ",", with: "").contains("5230"), "demo steps not shown: \(steps.label)")
         let battery = app.descendants(matching: .any).matching(identifier: "watch-battery").firstMatch
         XCTAssertTrue(battery.exists && battery.label.contains("76%"), "demo watch battery not shown")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "find-watch").firstMatch.exists, "find watch tile missing")
