@@ -1,7 +1,8 @@
 import SwiftUI
 import GoogleMaps
+import WatchLinkCore
 
-struct TripView: View {
+private struct GoogleTripPanel: View {
     @ObservedObject var trip: TripController
     @ObservedObject var service: PeripheralService
     @State private var editingKey = false
@@ -37,8 +38,6 @@ struct TripView: View {
             }
             if !trip.instruction.isEmpty { Text(trip.instruction).multilineTextAlignment(.center) }
         }
-        .padding()
-        .navigationTitle("導航")
         .toolbar {
             if trip.ready && !trip.active { Button(editingKey ? "取消" : "更換金鑰") { editingKey.toggle(); key = "" } }
         }
@@ -76,6 +75,91 @@ private struct DestinationMap: UIViewRepresentable {
         init(_ trip: TripController) { self.trip = trip }
         func mapView(_ mapView: GMSMapView, didLongPressAt coordinate: CLLocationCoordinate2D) {
             if !trip.active { trip.destination = coordinate }
+        }
+    }
+}
+
+/// 導航頁：先選路線來源，再設定目的地。開始後可以把 iPhone 收起來，由手錶顯示轉彎與距離。
+struct TripView: View {
+    @ObservedObject var trip: TripController
+    @ObservedObject var apple: AppleTripController
+    @ObservedObject var service: PeripheralService
+    @AppStorage("watch.navEngine") private var engine = "apple"
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Picker("路線來源", selection: $engine) {
+                Text("Apple 地圖").tag("apple")
+                Text("Google").tag("google")
+            }
+            .pickerStyle(.segmented)
+            .disabled(trip.active || apple.active)
+            if engine == "google" {
+                GoogleTripPanel(trip: trip, service: service)
+            } else {
+                AppleTripPanel(trip: apple, service: service)
+            }
+        }
+        .padding()
+        .navigationTitle("導航")
+    }
+}
+
+private struct AppleTripPanel: View {
+    @ObservedObject var trip: AppleTripController
+    @ObservedObject var service: PeripheralService
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if trip.active {
+                Text(TurnArrow.symbol(for: trip.instruction)).font(.system(size: 64))
+                if let meters = trip.meters { Text("\(meters) 公尺").font(.title.bold()) }
+                Text(trip.instruction).font(.title3).multilineTextAlignment(.center)
+                Button("結束導航") { trip.stop() }.buttonStyle(.bordered)
+                Text("可以把 iPhone 收起來了，手錶會顯示下一個轉彎。").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    TextField("搜尋目的地", text: $trip.query)
+                        .textFieldStyle(.roundedBorder)
+                        .submitLabel(.search)
+                        .onSubmit { trip.search() }
+                    Button("搜尋") { trip.search() }
+                        .disabled(trip.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if trip.searching { ProgressView() }
+                List(trip.results) { place in
+                    Button {
+                        trip.destination = place
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(place.name)
+                                Text(place.detail).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if trip.destination == place { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listStyle(.plain)
+                Picker("交通方式", selection: $trip.mode) {
+                    ForEach(AppleTripController.Mode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if trip.mode == .scooter {
+                    Text("機車：使用開車路線並避開高速公路與收費道路。Apple 地圖沒有機車專用路線，禁行機車的高架與地下道仍可能出現，請以現場標誌為準。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button("開始導航") { trip.start() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(trip.destination == nil)
+                if !trip.instruction.isEmpty { Text(trip.instruction).font(.footnote) }
+            }
+            if service.subscribers == 0 { Text("手錶尚未連上，重連後會顯示目前步驟。").font(.footnote) }
         }
     }
 }

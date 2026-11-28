@@ -1,0 +1,253 @@
+import CoreLocation
+import Foundation
+import MapKit
+import WatchLinkCore
+
+/// 用 Apple 地圖的路線做逐步導航，把下一個轉彎與距離送到手錶。不需要金鑰，也不收費。
+/// 在 iPhone 設好目的地並開始後，就可以把手機收起來，之後由手錶顯示。
+final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDelegate {
+
+    enum Mode: String, CaseIterable, Identifiable {
+        case scooter, car, walk
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .scooter: return "機車"
+            case .car: return "開車"
+            case .walk: return "步行"
+            }
+        }
+    }
+
+    struct Place: Identifiable, Equatable {
+        let id = UUID()
+        let name: String
+        let detail: String
+        let coordinate: CLLocationCoordinate2D
+        static func == (a: Place, b: Place) -> Bool { a.id == b.id }
+    }
+
+    private let bridge: PeripheralService
+    private let location = CLLocationManager()
+    private var tripID: UUID?
+    private var steps: [MKRoute.Step] = []
+    private var next = 0
+    private var offRouteCount = 0
+    private var rerouting = false
+    private var refresh: Timer?
+    private var lastSentMeters = -1
+    private var lastSentText = ""
+    private var phase = "ended"
+    private var arrow = ""
+
+    @Published var query = ""
+    @Published private(set) var results: [Place] = []
+    @Published var destination: Place?
+    @Published var mode: Mode = .scooter
+    @Published private(set) var active = false
+    @Published private(set) var instruction = ""
+    @Published private(set) var meters: Int?
+    @Published private(set) var searching = false
+
+    init(service: PeripheralService) {
+        bridge = service
+        super.init()
+        location.delegate = self
+        location.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        location.activityType = .automotiveNavigation
+    }
+
+    // MARK: 目的地搜尋
+
+    func search() {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        searching = true
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = text
+        if let here = location.location?.coordinate {
+            request.region = MKCoordinateRegion(center: here, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
+        }
+        MKLocalSearch(request: request).start { [weak self] response, _ in
+            guard let self else { return }
+            self.searching = false
+            self.results = (response?.mapItems ?? []).prefix(8).map { item in
+                Place(name: item.name ?? text, detail: item.placemark.title ?? "", coordinate: item.placemark.coordinate)
+            }
+            if self.results.isEmpty { self.instruction = "找不到這個地點" }
+        }
+    }
+
+    // MARK: 開始與結束
+
+    func start() {
+        guard !active, destination != nil else { return }
+        tripID = UUID()
+        active = true
+        update("routing", "正在取得目前位置")
+        switch location.authorizationStatus {
+        case .notDetermined:
+            location.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse, .authorizedAlways:
+            beginUpdates()
+        default:
+            stop("請在 iPhone 設定允許使用定位")
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard active, steps.isEmpty else { return }
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways: beginUpdates()
+        case .denied, .restricted: stop("定位權限已關閉")
+        default: break
+        }
+    }
+
+    private func beginUpdates() {
+        // 手機鎖定或收進口袋後仍要繼續更新位置
+        location.allowsBackgroundLocationUpdates = true
+        location.pausesLocationUpdatesAutomatically = false
+        location.showsBackgroundLocationIndicator = true
+        location.startUpdatingLocation()
+        refresh?.invalidate()
+        refresh = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in self?.send(force: true) }
+    }
+
+    func stop(_ text: String = "導航已結束") {
+        refresh?.invalidate()
+        refresh = nil
+        location.stopUpdatingLocation()
+        location.allowsBackgroundLocationUpdates = false
+        update("ended", text)
+        tripID = nil
+        steps = []
+        next = 0
+        offRouteCount = 0
+        rerouting = false
+        active = false
+    }
+
+    // MARK: 路線
+
+    private func route(from origin: CLLocationCoordinate2D) {
+        guard let destination, let id = tripID, !rerouting else { return }
+        rerouting = true
+        let request = MKDirections.Request()
+        request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin))
+        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination.coordinate))
+        switch mode {
+        case .walk:
+            request.transportType = .walking
+        case .car:
+            request.transportType = .automobile
+        case .scooter:
+            // Apple 地圖沒有機車模式：用開車路線並避開高速公路與收費道路
+            request.transportType = .automobile
+            request.highwayPreference = .avoid
+            request.tollPreference = .avoid
+        }
+        MKDirections(request: request).calculate { [weak self] response, error in
+            guard let self, self.tripID == id else { return }
+            self.rerouting = false
+            guard let found = response?.routes.first else {
+                self.stop("規劃路線失敗：\(error?.localizedDescription ?? "沒有可用的路線")")
+                return
+            }
+            self.steps = found.steps.filter { $0.polyline.pointCount > 0 }
+            // 第一段通常是出發，下一個要提示的是第二段開頭的轉彎
+            self.next = self.steps.count > 1 ? 1 : 0
+            self.offRouteCount = 0
+            if let here = self.location.location { self.advance(with: here) }
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard active, let here = locations.last, here.horizontalAccuracy >= 0, here.horizontalAccuracy < 100 else { return }
+        if steps.isEmpty {
+            if !rerouting {
+                update("routing", "正在規劃路線")
+                route(from: here.coordinate)
+            }
+            return
+        }
+        advance(with: here)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if active && steps.isEmpty { update("routing", "等待定位訊號") }
+    }
+
+    private static func point(_ c: CLLocationCoordinate2D) -> GeoPoint {
+        GeoPoint(latitude: c.latitude, longitude: c.longitude)
+    }
+
+    private static func path(_ step: MKRoute.Step) -> [GeoPoint] {
+        var coordinates = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid, count: step.polyline.pointCount)
+        step.polyline.getCoordinates(&coordinates, range: NSRange(location: 0, length: step.polyline.pointCount))
+        return coordinates.map(point)
+    }
+
+    private func advance(with here: CLLocation) {
+        guard let destination, !steps.isEmpty else { return }
+        let me = Self.point(here.coordinate)
+
+        // 抵達
+        if RouteMath.distance(me, Self.point(destination.coordinate)) < 30 {
+            stop("已抵達目的地")
+            return
+        }
+
+        // 已經通過下一個轉彎點，就往後推進
+        while next < steps.count, let turn = Self.path(steps[next]).first, RouteMath.distance(me, turn) < 20 {
+            next += 1
+        }
+
+        // 偏離路線：離目前與下一段都超過 60 公尺，連續 3 次就重新規劃
+        let current = Self.path(steps[max(0, min(next, steps.count) - 1)])
+        let upcoming = next < steps.count ? Self.path(steps[next]) : []
+        let off = min(RouteMath.distance(from: me, toPath: current), RouteMath.distance(from: me, toPath: upcoming))
+        if off > 60 {
+            offRouteCount += 1
+            if offRouteCount >= 3 {
+                steps = []
+                update("rerouting", "正在重新規劃路線")
+                route(from: here.coordinate)
+                return
+            }
+        } else {
+            offRouteCount = 0
+        }
+
+        if next < steps.count, let turn = Self.path(steps[next]).first {
+            let text = steps[next].instructions.isEmpty ? "繼續前進" : steps[next].instructions
+            update("guiding", text, TurnArrow.symbol(for: text), RouteMath.displayMeters(RouteMath.distance(me, turn)))
+        } else {
+            let remaining = RouteMath.distance(me, Self.point(destination.coordinate))
+            update("guiding", "前往 \(destination.name)", "⚑", RouteMath.displayMeters(remaining))
+        }
+    }
+
+    // MARK: 送到手錶
+
+    private func update(_ state: String, _ text: String, _ symbol: String = "", _ distance: Int? = nil) {
+        phase = state
+        instruction = text
+        arrow = symbol
+        meters = distance
+        send(force: false)
+    }
+
+    private func send(force: Bool) {
+        guard let tripID else { return }
+        let value = meters ?? -1
+        // 文字沒變、距離變化不到 10 公尺就不重送，省電也避免手錶畫面一直閃
+        if !force, instruction == lastSentText, abs(value - lastSentMeters) < 10 { return }
+        lastSentText = instruction
+        lastSentMeters = value
+        var payload: [String: Any] = ["t": "navigation", "trip": tripID.uuidString, "state": phase,
+                                      "text": instruction, "arrow": arrow]
+        if let meters { payload["meters"] = meters }
+        if let data = try? JSONSerialization.data(withJSONObject: payload) { bridge.publishTrip(data) }
+    }
+}

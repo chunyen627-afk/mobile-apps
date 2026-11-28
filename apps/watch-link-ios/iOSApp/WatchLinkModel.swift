@@ -33,6 +33,7 @@ final class WatchLinkModel: ObservableObject {
     static weak var shared: WatchLinkModel?
     let service = PeripheralService()
     lazy var trip = TripController(service: service)
+    lazy var appleTrip = AppleTripController(service: service)
     private let store = EKEventStore()
     private let defaults = UserDefaults.standard
 

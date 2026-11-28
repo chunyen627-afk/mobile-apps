@@ -29,7 +29,7 @@ struct WatchLinkContentView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("手錶連結")
-            .toolbar { NavigationLink("導航") { TripView(trip: model.trip, service: service) } }
+            .toolbar { NavigationLink("導航") { TripView(trip: model.trip, apple: model.appleTrip, service: service) } }
             .onChange(of: model.calendarEnabled) { _, _ in
                 if !model.isDemo { model.refreshEvents() }
             }
@@ -147,7 +147,7 @@ struct WatchLinkContentView: View {
             .accessibilityIdentifier("find-watch")
 
             NavigationLink {
-                TripView(trip: model.trip, service: service)
+                TripView(trip: model.trip, apple: model.appleTrip, service: service)
             } label: {
                 tile("手錶導航", "location.north.line.fill", .teal)
             }

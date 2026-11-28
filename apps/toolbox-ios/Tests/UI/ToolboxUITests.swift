@@ -79,7 +79,9 @@ final class ToolboxUITests: XCTestCase {
         let navigation = app.buttons["導航"]
         XCTAssertTrue(navigation.waitForExistence(timeout: 10))
         navigation.tap()
-        XCTAssertTrue(app.secureTextFields.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["搜尋目的地"].waitForExistence(timeout: 10), "navigation should open on the free Apple Maps source")
+        XCTAssertTrue(app.buttons["開始導航"].exists && !app.buttons["開始導航"].isEnabled, "start must wait for a destination")
+        snapshot("11-toolbox-watch-navigation")
         albumTab.tap()
         XCTAssertTrue(albumStart.waitForExistence(timeout: 10))
     }
