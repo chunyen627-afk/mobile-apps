@@ -11,15 +11,19 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 
 /**
- * 語音導航：打開就開始錄音，說完自動停止，把錄音經藍牙交給 iPhone。
+ * 語音導航：打開就開始錄音，說完自動停止，把錄音經藍牙交給 iPhone 辨識。
+ * iPhone 把聽到的文字傳回來，在手錶上按「確定」才開始導航，聽錯就按「重講」。
  * 辨識、找地點、規劃路線都在 iPhone 上做，手錶不需要上網。
- * 有自己的圖示，可以指定給「按兩下主畫面鍵」，騎車時不用看螢幕。
+ * 有自己的圖示，可以指定給「按兩下主畫面鍵」。
  */
 class VoiceNavActivity : Activity() {
 
@@ -27,27 +31,59 @@ class VoiceNavActivity : Activity() {
     private var recorder: MediaRecorder? = null
     private lateinit var file: File
     private lateinit var label: TextView
+    private lateinit var buttons: LinearLayout
+    private lateinit var confirm: Button
     private var startedAt = 0L
     private var floor = 0
     private var spoke = false
     private var quietSince = 0L
-    private var done = false
+    private var heard = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         label = TextView(this).apply {
             gravity = Gravity.CENTER
-            textSize = 20f
-            setPadding(40, 40, 40, 40)
-            setOnClickListener { finishRecording() }
+            textSize = 18f
+            setTextColor(android.graphics.Color.WHITE)
+            setOnClickListener { if (recorder != null) finishRecording() }
         }
-        setContentView(label)
+        val again = Button(this).apply {
+            text = "重講"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setOnClickListener { begin() }
+        }
+        confirm = Button(this).apply {
+            text = "確定"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setOnClickListener { send() }
+        }
+        buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            addView(again, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(confirm, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            // 圓形錶面：左右與上下都留白，按鈕才不會被邊緣切掉
+            setPadding(56, 70, 56, 70)
+            addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(buttons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        setContentView(column)
         file = File(cacheDir, "voice.m4a")
         if (BridgeService.instance?.link?.canSendToPhone != true) {
             finishWith("尚未連上 iPhone 的工具箱")
             return
         }
+        current = this
+        // 檢查版面用：直接顯示確認畫面，不錄音
+        intent.getStringExtra("demo")?.let { onHeard(it, ""); return }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             begin()
         } else {
@@ -61,7 +97,16 @@ class VoiceNavActivity : Activity() {
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) begin() else finishWith("需要麥克風權限")
     }
 
+    // ---------------------------------------------------------------- 錄音
+
     private fun begin() {
+        handler.removeCallbacksAndMessages(null)
+        release()
+        buttons.visibility = View.GONE
+        floor = 0
+        spoke = false
+        quietSince = 0
+        heard = ""
         try {
             recorder = MediaRecorder(this).apply {
                 setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
@@ -108,22 +153,25 @@ class VoiceNavActivity : Activity() {
     }
 
     private fun finishRecording() {
-        if (done || recorder == null) return
-        done = true
+        if (recorder == null) return
         handler.removeCallbacks(tick)
         val elapsed = SystemClock.elapsedRealtime() - startedAt
         val ok = try { recorder?.stop(); true } catch (_: RuntimeException) { false }
         release()
         if (!ok || elapsed < 700) {
             file.delete()
-            finishWith("太短了，請再說一次")
+            showProblem("太短了，請再說一次")
             return
         }
         val audio = file.readBytes()
         file.delete()
-        val sent = BridgeService.instance?.link?.sendVoice(audio) == true
+        if (BridgeService.instance?.link?.sendVoice(audio) != true) {
+            finishWith("尚未連上 iPhone 的工具箱")
+            return
+        }
         buzz(120)
-        finishWith(if (sent) "已送出，iPhone 辨識中" else "尚未連上 iPhone 的工具箱")
+        label.text = "iPhone 辨識中…"
+        handler.postDelayed({ showProblem("iPhone 沒有回應\n請確認工具箱已開啟並允許語音辨識") }, REPLY_TIMEOUT_MS)
     }
 
     private fun release() {
@@ -131,16 +179,58 @@ class VoiceNavActivity : Activity() {
         recorder = null
     }
 
+    // ---------------------------------------------------------------- 確認
+
+    /** iPhone 傳回辨識結果。 */
+    private fun onHeard(text: String, problem: String) {
+        if (recorder != null) return
+        handler.removeCallbacksAndMessages(null)
+        if (text.isBlank() || VoiceCommand.toMessage(text) == null) {
+            showProblem(problem.ifBlank { "沒聽清楚，請再說一次" })
+            return
+        }
+        heard = text
+        label.text = "聽到：\n「$text」"
+        confirm.visibility = View.VISIBLE
+        buttons.visibility = View.VISIBLE
+        buzz(60)
+        // 一直沒按就離開，不會自己送出
+        handler.postDelayed({ finishWith("沒有送出") }, CONFIRM_TIMEOUT_MS)
+    }
+
+    private fun showProblem(text: String) {
+        handler.removeCallbacksAndMessages(null)
+        label.text = text
+        confirm.visibility = View.GONE
+        buttons.visibility = View.VISIBLE
+        buzz(200)
+        handler.postDelayed({ finish() }, CONFIRM_TIMEOUT_MS)
+    }
+
+    private fun send() {
+        val message = VoiceCommand.toMessage(heard) ?: return
+        val sent = BridgeService.instance?.link?.sendToPhone(message) == true
+        finishWith(
+            when {
+                !sent -> "尚未連上 iPhone 的工具箱"
+                message.contains("navigate_stop") -> "已結束導航"
+                else -> "開始導航"
+            },
+        )
+    }
+
     override fun onStop() {
         super.onStop()
-        if (!done && recorder != null) {
-            // 錄到一半離開：不送出
-            done = true
-            handler.removeCallbacks(tick)
-            release()
-            file.delete()
-            finish()
-        }
+        // 離開畫面：不送出任何東西
+        handler.removeCallbacksAndMessages(null)
+        release()
+        file.delete()
+        if (!isFinishing) finish()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (current === this) current = null
     }
 
     private fun buzz(ms: Long) {
@@ -152,18 +242,28 @@ class VoiceNavActivity : Activity() {
         finish()
     }
 
-    private companion object {
-        const val REQUEST = 7
-        const val TICK_MS = 150L
-        const val QUIET_MS = 1300L
-        const val MAX_MS = 8000L
+    companion object {
+        private const val REQUEST = 7
+        private const val TICK_MS = 150L
+        private const val QUIET_MS = 1300L
+        private const val MAX_MS = 8000L
+        private const val REPLY_TIMEOUT_MS = 25_000L
+        private const val CONFIRM_TIMEOUT_MS = 30_000L
+
+        private var current: VoiceNavActivity? = null
+
+        /** BridgeService 收到 iPhone 的辨識結果時呼叫。 */
+        fun deliver(text: String, problem: String) {
+            val activity = current ?: return
+            activity.runOnUiThread { activity.onHeard(text, problem) }
+        }
     }
 }
 
 /** 把文字轉成送給 iPhone 的導航訊息。純文字處理，可在電腦上測試。 */
 object VoiceCommand {
-    private val stopWords = listOf("結束導航", "停止導航", "取消導航", "不用導航")
-    private val prefixes = listOf("幫我導航到", "幫我導航去", "導航到", "導航去", "帶我去", "帶我到", "我要去", "我要到", "幫我找", "去", "到", "找")
+    private val stopWords = listOf("結束導航", "停止導航", "取消導航", "不用導航", "關閉導航")
+    private val prefixes = listOf("幫我導航到", "幫我導航去", "導航到", "導航去", "帶我去", "帶我到", "我要去", "我要到", "我想去", "幫我找", "去", "到", "找")
 
     /** 去掉「導航到」這類開頭與句尾標點，留下地點。 */
     fun destination(heard: String): String {

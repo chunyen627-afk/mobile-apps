@@ -218,6 +218,10 @@ class BridgeService : Service(), LinkListener {
         runCatching {
             val o = org.json.JSONObject(json)
             if (o.optString("t") == "navigation") { tripDisplay.receive(o); return }
+            if (o.optString("t") == "heard") {
+                VoiceNavActivity.deliver(o.optString("text"), o.optString("error"))
+                return
+            }
             if (o.optString("t") == "contacts") {
                 ContactsWriter.savePending(this, json)
                 val written = ContactsWriter.applyPending(this)
