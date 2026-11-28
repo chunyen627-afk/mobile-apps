@@ -54,6 +54,7 @@ class BridgeService : Service(), LinkListener {
         private set
     var lastSnapshotAt = 0L
         private set
+    var contactsText = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -208,6 +209,14 @@ class BridgeService : Service(), LinkListener {
         runCatching {
             val o = org.json.JSONObject(json)
             if (o.optString("t") == "navigation") { tripDisplay.receive(o); return }
+            if (o.optString("t") == "contacts") {
+                ContactsWriter.savePending(this, json)
+                val written = ContactsWriter.applyPending(this)
+                contactsText = if (written >= 0) "已匯入 $written 位聯絡人" else "收到聯絡人，請按「匯入 iPhone 聯絡人」允許寫入"
+                android.util.Log.i("Watch7Bridge", "contacts written=$written")
+                onChanged?.invoke()
+                return
+            }
             if (o.optString("t") == "find") {
                 if (o.optBoolean("on", true)) findAlert.start() else findAlert.stop()
                 return

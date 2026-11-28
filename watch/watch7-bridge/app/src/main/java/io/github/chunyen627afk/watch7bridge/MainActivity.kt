@@ -58,6 +58,8 @@ class MainActivity : Activity() {
                 else android.widget.Toast.makeText(this, "請在系統設定允許顯示在其他 App 上層", android.widget.Toast.LENGTH_LONG).show()
             }
         }
+        button(col, "相機快門") { startActivity(Intent(this, CameraActivity::class.java)) }
+        button(col, "匯入 iPhone 聯絡人") { importContacts() }
         button(col, "通知開關") { startActivity(Intent(this, AppsActivity::class.java)) }
         button(col, "重新連線") { svc()?.link?.rediscoverPhone() }
         button(col, "配對 iPhone") { svc()?.link?.startPairing() }
@@ -111,10 +113,27 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (BridgeService.hasPermissions(this)) BridgeService.start(this)
         svc()?.steps?.start()
+        if (requestCode == 3 && ContactsWriter.hasPermission(this)) importContacts()
         refresh()
     }
 
     private fun svc() = BridgeService.instance
+
+    private fun importContacts() {
+        if (!ContactsWriter.hasPermission(this)) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.WRITE_CONTACTS), 3,
+            )
+            return
+        }
+        val message = when {
+            !ContactsWriter.hasPending(this) -> "還沒有收到聯絡人。請在 iPhone 工具箱按「同步聯絡人」"
+            else -> "已匯入 ${ContactsWriter.applyPending(this)} 位聯絡人"
+        }
+        svc()?.contactsText = message
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+        refresh()
+    }
 
     private fun refresh() {
         val s = svc()
@@ -130,6 +149,7 @@ class MainActivity : Activity() {
         info.text = buildString {
             if (s.battery >= 0) append("iPhone 電量 ${s.battery}%\n")
             if (s.steps.today >= 0) append("今日 ${s.steps.today} 步\n")
+            if (s.contactsText.isNotBlank()) append(s.contactsText + "\n")
             if (last > 0) append("上次連線 " + SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date(last)))
         }
         companion.text = when {
