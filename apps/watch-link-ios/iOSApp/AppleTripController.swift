@@ -40,6 +40,8 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
     private var phase = "ended"
     private var arrow = ""
     private var sketch: RouteSketch?
+    private var pendingVoice: (query: String, nearest: Bool)?
+    private var resolving = false
 
     @Published var query = ""
     @Published private(set) var results: [Place] = []
@@ -88,29 +90,48 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
         location.requestAlwaysAuthorization()
     }
 
-    /// 手錶用語音送來目的地：搜尋後取第一個結果直接開始。
+    /// 手錶或 Siri 用語音送來目的地：先取得目前位置，再以該位置搜尋。
+    /// 說「最近的加油站」「附近的餐廳」或只說類別時，挑距離最近的一間。
     func startByVoice(query text: String, mode name: String) {
         if active { stop("改為新的目的地") }
+        let parsed = VoiceQuery.parse(text)
         mode = Mode(rawValue: name) ?? .scooter
-        query = text
-        let id = UUID()
-        tripID = id
+        query = parsed.query
+        destination = nil
+        pendingVoice = parsed
+        tripID = UUID()
         active = true
-        update("routing", "正在搜尋「\(text)」")
+        update("routing", parsed.nearest ? "正在找最近的\(parsed.query)" : "正在搜尋「\(parsed.query)」")
+        authorizeAndBegin()
+    }
+
+    private func resolveVoice(near here: CLLocation) {
+        guard let pending = pendingVoice, let id = tripID, !resolving else { return }
+        resolving = true
         let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = text
-        if let here = location.location?.coordinate {
-            request.region = MKCoordinateRegion(center: here, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
-        }
+        request.naturalLanguageQuery = pending.query
+        let span: CLLocationDistance = pending.nearest ? 10_000 : 50_000
+        request.region = MKCoordinateRegion(center: here.coordinate, latitudinalMeters: span, longitudinalMeters: span)
         MKLocalSearch(request: request).start { [weak self] response, _ in
             guard let self, self.tripID == id else { return }
-            guard let item = response?.mapItems.first else {
-                self.stop("找不到「\(text)」")
+            self.resolving = false
+            self.pendingVoice = nil
+            var items = response?.mapItems ?? []
+            if pending.nearest {
+                func away(_ item: MKMapItem) -> CLLocationDistance {
+                    let c = item.placemark.coordinate
+                    return here.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+                }
+                items.sort { away($0) < away($1) }
+            }
+            guard let item = items.first else {
+                self.stop("找不到「\(pending.query)」")
                 return
             }
-            self.destination = Place(name: item.name ?? text, detail: item.placemark.title ?? "", coordinate: item.placemark.coordinate)
-            self.update("routing", "前往 \(item.name ?? text)")
-            self.authorizeAndBegin()
+            let name = item.name ?? pending.query
+            self.destination = Place(name: name, detail: item.placemark.title ?? "", coordinate: item.placemark.coordinate)
+            self.update("routing", "前往 \(name)")
+            self.route(from: here.coordinate)
         }
     }
 
@@ -158,6 +179,8 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
         location.stopUpdatingLocation()
         location.allowsBackgroundLocationUpdates = false
         sketch = nil
+        pendingVoice = nil
+        resolving = false
         update("ended", text)
         tripID = nil
         steps = []
@@ -204,6 +227,10 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard active, let here = locations.last, here.horizontalAccuracy >= 0, here.horizontalAccuracy < 100 else { return }
         if steps.isEmpty {
+            if pendingVoice != nil {
+                resolveVoice(near: here)
+                return
+            }
             if !rerouting {
                 update("routing", "正在規劃路線")
                 route(from: here.coordinate)

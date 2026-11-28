@@ -67,6 +67,23 @@ final class VoiceNavigationMessageTests: XCTestCase {
     }
 }
 
+final class VoiceQueryTests: XCTestCase {
+    func testNearestAndCategories() {
+        var r = VoiceQuery.parse("最近的加油站")
+        XCTAssertEqual(r.query, "加油站"); XCTAssertTrue(r.nearest)
+        r = VoiceQuery.parse("找附近的餐廳")
+        XCTAssertEqual(r.query, "餐廳"); XCTAssertTrue(r.nearest)
+        r = VoiceQuery.parse("離我最近的全聯")
+        XCTAssertEqual(r.query, "全聯"); XCTAssertTrue(r.nearest)
+        r = VoiceQuery.parse("便利商店")
+        XCTAssertEqual(r.query, "便利商店"); XCTAssertTrue(r.nearest)
+        r = VoiceQuery.parse(" 台北車站 ")
+        XCTAssertEqual(r.query, "台北車站"); XCTAssertFalse(r.nearest)
+        r = VoiceQuery.parse("附近")
+        XCTAssertEqual(r.query, "附近"); XCTAssertFalse(r.nearest)
+    }
+}
+
 final class ContactPayloadTests: XCTestCase {
     func testNormalizesPhoneNumbers() {
         XCTAssertEqual(ContactPayload.normalize("0912-345 678"), "0912345678")
