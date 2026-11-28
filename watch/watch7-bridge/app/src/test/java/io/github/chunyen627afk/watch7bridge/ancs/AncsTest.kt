@@ -148,6 +148,8 @@ class AncsTest {
         assertEquals("板橋大遠百", v.destination("帶我去板橋大遠百"))
         assertEquals("到達旅店", v.destination("導航到到達旅店"))
         assertEquals("去", v.destination("去"))
+        assertEquals("最近的加油站", v.destination("幫我找最近的加油站"))
+        assertEquals("附近的餐廳", v.destination("找附近的餐廳"))
         assertEquals("{\"t\":\"navigate\",\"q\":\"台北101\",\"mode\":\"scooter\"}", v.toMessage("我要去台北101"))
         assertEquals("{\"t\":\"navigate_stop\"}", v.toMessage("幫我結束導航"))
         assertNull(v.toMessage("  "))

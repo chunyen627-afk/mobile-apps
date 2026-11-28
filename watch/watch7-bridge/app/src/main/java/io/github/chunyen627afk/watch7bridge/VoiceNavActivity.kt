@@ -60,7 +60,7 @@ class VoiceNavActivity : Activity() {
 /** 把聽到的話轉成送給 iPhone 的訊息。純文字處理，可在電腦上測試。 */
 object VoiceCommand {
     private val stopWords = listOf("結束導航", "停止導航", "取消導航", "不用導航")
-    private val prefixes = listOf("幫我導航到", "幫我導航去", "導航到", "導航去", "帶我去", "帶我到", "我要去", "我要到", "去", "到")
+    private val prefixes = listOf("幫我導航到", "幫我導航去", "導航到", "導航去", "帶我去", "帶我到", "我要去", "我要到", "幫我找", "去", "到", "找")
 
     /** 去掉「導航到」這類開頭與句尾標點，留下地點。 */
     fun destination(heard: String): String {
