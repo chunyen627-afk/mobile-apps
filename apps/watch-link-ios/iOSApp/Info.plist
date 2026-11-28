@@ -14,6 +14,7 @@
 <key>NSBluetoothAlwaysUsageDescription</key><string>用藍牙把天氣與行事曆送到已配對的手錶。</string>
 <key>NSContactsUsageDescription</key><string>把聯絡人的姓名與電話送到手錶，讓來電時顯示名字。</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>讀取接下來的行程，顯示在手錶上。</string>
+<key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>對手錶說出目的地時，iPhone 在背景開始導航並把轉彎送到手錶。</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>從目前位置開始導航，將下一個轉彎和剩餘距離送到手錶。</string>
 <key>NSMotionUsageDescription</key><string>導航時協助判定移動狀態。</string>
 <key>UIBackgroundModes</key><array><string>bluetooth-peripheral</string><string>location</string></array>

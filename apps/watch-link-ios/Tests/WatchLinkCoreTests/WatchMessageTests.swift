@@ -56,6 +56,17 @@ final class WatchMessageTests: XCTestCase {
     }
 }
 
+final class VoiceNavigationMessageTests: XCTestCase {
+    func testParsesNavigateAndStop() {
+        XCTAssertEqual(WatchMessage.parse(Data("{\"t\":\"navigate\",\"q\":\" 台北車站 \",\"mode\":\"scooter\"}".utf8)),
+                       .navigate(query: "台北車站", mode: "scooter"))
+        XCTAssertEqual(WatchMessage.parse(Data("{\"t\":\"navigate\",\"q\":\"101\"}".utf8)),
+                       .navigate(query: "101", mode: "scooter"))
+        XCTAssertNil(WatchMessage.parse(Data("{\"t\":\"navigate\",\"q\":\"  \"}".utf8)))
+        XCTAssertEqual(WatchMessage.parse(Data("{\"t\":\"navigate_stop\"}".utf8)), .stopNavigation)
+    }
+}
+
 final class ContactPayloadTests: XCTestCase {
     func testNormalizesPhoneNumbers() {
         XCTAssertEqual(ContactPayload.normalize("0912-345 678"), "0912345678")

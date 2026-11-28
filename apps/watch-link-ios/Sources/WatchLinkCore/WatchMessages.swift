@@ -20,6 +20,9 @@ public enum WatchMessage: Equatable {
     case sync
     case status(WatchStatus)
     case findPhone
+    /// 手錶上用語音說出的目的地。
+    case navigate(query: String, mode: String)
+    case stopNavigation
 
     public static func parse(_ data: Data) -> WatchMessage? {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -29,6 +32,12 @@ public enum WatchMessage: Equatable {
             return .sync
         case "find":
             return .findPhone
+        case "navigate":
+            let query = ((object["q"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else { return nil }
+            return .navigate(query: query, mode: (object["mode"] as? String) ?? "scooter")
+        case "navigate_stop":
+            return .stopNavigation
         case "status":
             return .status(WatchStatus(
                 battery: (object["battery"] as? NSNumber)?.intValue ?? -1,

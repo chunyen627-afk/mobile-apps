@@ -101,6 +101,10 @@ final class WatchLinkModel: ObservableObject {
             defaults.set(stepHistory, forKey: "watch.stepHistory")
         case .findPhone:
             ringPhone()
+        case .navigate(let query, let mode):
+            appleTrip.startByVoice(query: query, mode: mode)
+        case .stopNavigation:
+            if appleTrip.active { appleTrip.stop() }
         case .sync:
             break
         }

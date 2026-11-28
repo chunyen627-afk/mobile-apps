@@ -81,11 +81,48 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
 
     // MARK: 開始與結束
 
+    /// 背景定位：對手錶說話開始導航時 iPhone 通常在口袋裡，需要「永遠」的定位權限才能啟動。
+    var backgroundAllowed: Bool { location.authorizationStatus == .authorizedAlways }
+
+    func requestBackgroundAccess() {
+        location.requestAlwaysAuthorization()
+    }
+
+    /// 手錶用語音送來目的地：搜尋後取第一個結果直接開始。
+    func startByVoice(query text: String, mode name: String) {
+        if active { stop("改為新的目的地") }
+        mode = Mode(rawValue: name) ?? .scooter
+        query = text
+        let id = UUID()
+        tripID = id
+        active = true
+        update("routing", "正在搜尋「\(text)」")
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = text
+        if let here = location.location?.coordinate {
+            request.region = MKCoordinateRegion(center: here, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
+        }
+        MKLocalSearch(request: request).start { [weak self] response, _ in
+            guard let self, self.tripID == id else { return }
+            guard let item = response?.mapItems.first else {
+                self.stop("找不到「\(text)」")
+                return
+            }
+            self.destination = Place(name: item.name ?? text, detail: item.placemark.title ?? "", coordinate: item.placemark.coordinate)
+            self.update("routing", "前往 \(item.name ?? text)")
+            self.authorizeAndBegin()
+        }
+    }
+
     func start() {
         guard !active, destination != nil else { return }
         tripID = UUID()
         active = true
         update("routing", "正在取得目前位置")
+        authorizeAndBegin()
+    }
+
+    private func authorizeAndBegin() {
         switch location.authorizationStatus {
         case .notDetermined:
             location.requestWhenInUseAuthorization()

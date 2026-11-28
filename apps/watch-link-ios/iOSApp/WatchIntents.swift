@@ -47,6 +47,23 @@ struct WatchStatusIntent: AppIntent {
     }
 }
 
+struct NavigateOnWatchIntent: AppIntent {
+    static var title: LocalizedStringResource = "導航並顯示在手錶"
+    static var description = IntentDescription("用 Apple 地圖規劃機車路線，把轉彎與距離送到手錶。")
+
+    @Parameter(title: "目的地")
+    var destination: String
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let model = WatchLinkModel.shared else {
+            return .result(dialog: "請先開啟工具箱的手錶連結。")
+        }
+        model.appleTrip.startByVoice(query: destination, mode: "scooter")
+        return .result(dialog: IntentDialog(stringLiteral: "開始導航到\(destination)。"))
+    }
+}
+
 struct WatchLinkShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -54,6 +71,12 @@ struct WatchLinkShortcuts: AppShortcutsProvider {
             phrases: ["用\(.applicationName)尋找手錶", "\(.applicationName)找手錶"],
             shortTitle: "尋找手錶",
             systemImageName: "applewatch.radiowaves.left.and.right"
+        )
+        AppShortcut(
+            intent: NavigateOnWatchIntent(),
+            phrases: ["用\(.applicationName)導航", "\(.applicationName)手錶導航"],
+            shortTitle: "手錶導航",
+            systemImageName: "location.north.line.fill"
         )
         AppShortcut(
             intent: WatchStatusIntent(),
