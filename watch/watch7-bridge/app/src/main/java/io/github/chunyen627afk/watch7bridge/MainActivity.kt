@@ -41,6 +41,7 @@ class MainActivity : Activity() {
         button(row, "⏭") { svc()?.link?.mediaCommand(Ams.CMD_NEXT) }
         col.addView(row)
 
+        button(col, "語音導航") { startActivity(Intent(this, VoiceNavActivity::class.java)) }
         button(col, "同步天氣與行程") { svc()?.link?.syncFromScreen() }
         button(col, "尋找 iPhone") {
             val sent = svc()?.link?.sendToPhone("{\"t\":\"find\"}") == true

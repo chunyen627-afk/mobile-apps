@@ -142,6 +142,18 @@ class AncsTest {
         assertTrue(layout.x(30) > layout.x(0))
     }
 
+    @Test fun voiceCommands() {
+        val v = io.github.chunyen627afk.watch7bridge.VoiceCommand
+        assertEquals("台北車站", v.destination("導航到台北車站。"))
+        assertEquals("板橋大遠百", v.destination("帶我去板橋大遠百"))
+        assertEquals("到達旅店", v.destination("導航到到達旅店"))
+        assertEquals("去", v.destination("去"))
+        assertEquals("{\"t\":\"navigate\",\"q\":\"台北101\",\"mode\":\"scooter\"}", v.toMessage("我要去台北101"))
+        assertEquals("{\"t\":\"navigate_stop\"}", v.toMessage("幫我結束導航"))
+        assertNull(v.toMessage("  "))
+        assertTrue(v.toMessage("到 \"A\" 店")!!.contains("\\\"A\\\""))
+    }
+
     @Test fun amsRoundTrip() {
         assertArrayEquals(bytes(2, 0, 2), Ams.buildSubscribe(Ams.ENTITY_TRACK, Ams.TRACK_ARTIST, Ams.TRACK_TITLE))
         val u = Ams.parseUpdate(bytes(2, 2, 0) + "歌名".toByteArray())!!

@@ -40,6 +40,18 @@
 
         <activity android:name=".AppsActivity" android:exported="false" />
         <activity android:name=".CameraActivity" android:exported="false" />
+        <activity
+            android:name=".VoiceNavActivity"
+            android:exported="true"
+            android:label="語音導航"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".BridgeService"
