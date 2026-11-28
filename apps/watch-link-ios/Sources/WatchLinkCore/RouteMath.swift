@@ -62,3 +62,70 @@ public enum RouteMath {
         return value >= 100 ? Int((value / 10).rounded()) * 10 : Int(value.rounded())
     }
 }
+
+/// 手錶上的簡化路線圖：以使用者為原點、行進方向朝上的整數座標。
+public struct RouteSketch: Equatable {
+    /// 依序為 x0, y0, x1, y1…；x 向右、y 向上，每單位 `RouteSketch.unitMeters` 公尺。
+    public var points: [Int]
+    /// 下一個轉彎點的座標，沒有時為空。
+    public var turn: [Int]
+
+    public static let unitMeters = 3.0
+    private static let limit = 127
+
+    /// 從 a 看 b 的方位角，正北為 0，順時針。
+    public static func bearing(_ a: GeoPoint, _ b: GeoPoint) -> Double {
+        let scale = cos((a.latitude + b.latitude) / 2 * .pi / 180)
+        let east = (b.longitude - a.longitude) * scale
+        let north = b.latitude - a.latitude
+        let degrees = atan2(east, north) * 180 / .pi
+        return degrees < 0 ? degrees + 360 : degrees
+    }
+
+    private static func local(_ p: GeoPoint, origin: GeoPoint, heading: Double) -> (Int, Int) {
+        let scale = cos(origin.latitude * .pi / 180)
+        let east = (p.longitude - origin.longitude) * 111_320 * scale
+        let north = (p.latitude - origin.latitude) * 111_320
+        let h = heading * .pi / 180
+        let x = east * cos(h) - north * sin(h)
+        let y = east * sin(h) + north * cos(h)
+        func q(_ v: Double) -> Int { max(-limit, min(limit, Int((v / unitMeters).rounded()))) }
+        return (q(x), q(y))
+    }
+
+    /// `ahead` 是從使用者前方開始的路線點。只取前 `maxMeters` 公尺，最多 `maxPoints` 點。
+    public static func build(position: GeoPoint, heading: Double, ahead: [GeoPoint], turn: GeoPoint?,
+                             maxMeters: Double = 350, maxPoints: Int = 32) -> RouteSketch {
+        var kept: [GeoPoint] = [position]
+        var travelled = 0.0
+        for point in ahead {
+            let step = RouteMath.distance(kept[kept.count - 1], point)
+            if step < 1 { continue }
+            kept.append(point)
+            travelled += step
+            if travelled >= maxMeters { break }
+        }
+        if kept.count > maxPoints {
+            let stride = Int((Double(kept.count) / Double(maxPoints)).rounded(.up))
+            var thinned: [GeoPoint] = []
+            for (index, point) in kept.enumerated() where index % stride == 0 { thinned.append(point) }
+            if let last = kept.last, thinned.last != last { thinned.append(last) }
+            kept = thinned
+        }
+        var out: [Int] = []
+        var previous: (Int, Int)?
+        for point in kept {
+            let xy = local(point, origin: position, heading: heading)
+            if let previous, previous == xy { continue }
+            out.append(xy.0)
+            out.append(xy.1)
+            previous = xy
+        }
+        var mark: [Int] = []
+        if let turn {
+            let xy = local(turn, origin: position, heading: heading)
+            mark = [xy.0, xy.1]
+        }
+        return RouteSketch(points: out, turn: mark)
+    }
+}

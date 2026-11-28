@@ -39,6 +39,7 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
     private var lastSentText = ""
     private var phase = "ended"
     private var arrow = ""
+    private var sketch: RouteSketch?
 
     @Published var query = ""
     @Published private(set) var results: [Place] = []
@@ -119,6 +120,7 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
         refresh = nil
         location.stopUpdatingLocation()
         location.allowsBackgroundLocationUpdates = false
+        sketch = nil
         update("ended", text)
         tripID = nil
         steps = []
@@ -219,6 +221,7 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
             offRouteCount = 0
         }
 
+        sketch = makeSketch(me: me, here: here, current: current)
         if next < steps.count, let turn = Self.path(steps[next]).first {
             let text = steps[next].instructions.isEmpty ? "繼續前進" : steps[next].instructions
             update("guiding", text, TurnArrow.symbol(for: text), RouteMath.displayMeters(RouteMath.distance(me, turn)))
@@ -226,6 +229,29 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
             let remaining = RouteMath.distance(me, Self.point(destination.coordinate))
             update("guiding", "前往 \(destination.name)", "⚑", RouteMath.displayMeters(remaining))
         }
+    }
+
+    /// 前方路線的簡化形狀：目前這一段剩下的部分，加上接下來的兩段。
+    private func makeSketch(me: GeoPoint, here: CLLocation, current: [GeoPoint]) -> RouteSketch {
+        var nearest = 0
+        var best = Double.infinity
+        for (index, point) in current.enumerated() {
+            let d = RouteMath.distance(me, point)
+            if d < best { best = d; nearest = index }
+        }
+        var ahead = Array(current.dropFirst(nearest + 1))
+        var index = next
+        while index < steps.count, index < next + 2 {
+            ahead.append(contentsOf: Self.path(steps[index]))
+            index += 1
+        }
+        // 有在移動就用實際行進方向，否則用路線的方向
+        var heading = here.course
+        if heading < 0 || here.speed < 1 {
+            heading = ahead.first { RouteMath.distance(me, $0) > 5 }.map { RouteSketch.bearing(me, $0) } ?? 0
+        }
+        let turn = next < steps.count ? Self.path(steps[next]).first : nil
+        return RouteSketch.build(position: me, heading: heading, ahead: ahead, turn: turn)
     }
 
     // MARK: 送到手錶
@@ -248,6 +274,10 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
         var payload: [String: Any] = ["t": "navigation", "trip": tripID.uuidString, "state": phase,
                                       "text": instruction, "arrow": arrow]
         if let meters { payload["meters"] = meters }
+        if phase == "guiding", let sketch {
+            payload["path"] = sketch.points
+            if !sketch.turn.isEmpty { payload["turn"] = sketch.turn }
+        }
         if let data = try? JSONSerialization.data(withJSONObject: payload) { bridge.publishTrip(data) }
     }
 }

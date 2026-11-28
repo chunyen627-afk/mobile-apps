@@ -39,3 +39,38 @@ final class RouteMathTests: XCTestCase {
         XCTAssertEqual(RouteMath.displayMeters(-5), 0)
     }
 }
+
+final class RouteSketchTests: XCTestCase {
+    private let origin = GeoPoint(latitude: 25.0, longitude: 121.5)
+
+    func testStraightNorthPointsUp() {
+        let ahead = [GeoPoint(latitude: 25.0009, longitude: 121.5)]   // 約 100 公尺正北
+        let sketch = RouteSketch.build(position: origin, heading: 0, ahead: ahead, turn: ahead[0])
+        XCTAssertEqual(sketch.points.count, 4)
+        XCTAssertEqual(Array(sketch.points.prefix(2)), [0, 0])
+        XCTAssertEqual(sketch.points[2], 0)
+        XCTAssertEqual(Double(sketch.points[3]), 100.2 / RouteSketch.unitMeters, accuracy: 1.5)
+        XCTAssertEqual(sketch.turn, Array(sketch.points.suffix(2)))
+    }
+
+    func testHeadingRotatesSoTravelDirectionIsUp() {
+        // 往東走：前方的點要畫在上方；之後往南的轉彎要畫成右轉
+        let east = GeoPoint(latitude: 25.0, longitude: 121.501)
+        let thenSouth = GeoPoint(latitude: 24.9995, longitude: 121.501)
+        let sketch = RouteSketch.build(position: origin, heading: 90, ahead: [east, thenSouth], turn: east)
+        XCTAssertEqual(sketch.points[2], 0)
+        XCTAssertGreaterThan(sketch.points[3], 20)
+        XCTAssertGreaterThan(sketch.points[4], 10, "a turn to the south while heading east is a right turn")
+        XCTAssertEqual(RouteSketch.bearing(origin, east), 90, accuracy: 0.5)
+        XCTAssertEqual(RouteSketch.bearing(origin, GeoPoint(latitude: 24.99, longitude: 121.5)), 180, accuracy: 0.5)
+    }
+
+    func testCutsAtMaxDistanceThinsAndClamps() {
+        let far = (1...200).map { GeoPoint(latitude: 25.0 + Double($0) * 0.0001, longitude: 121.5) }
+        let sketch = RouteSketch.build(position: origin, heading: 0, ahead: far, turn: far[199], maxMeters: 300, maxPoints: 10)
+        XCTAssertLessThanOrEqual(sketch.points.count / 2, 11)
+        XCTAssertLessThanOrEqual(sketch.points.max() ?? 0, 127)
+        XCTAssertEqual(sketch.turn, [0, 127], "a turn beyond the drawable range is clamped to the edge")
+        XCTAssertEqual(RouteSketch.build(position: origin, heading: 0, ahead: [], turn: nil).points, [0, 0])
+    }
+}

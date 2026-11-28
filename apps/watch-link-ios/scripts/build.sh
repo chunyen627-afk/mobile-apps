@@ -4,7 +4,7 @@
 # this script installs nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-EXPECTED_TESTS="${EXPECTED_TESTS:-20}"
+EXPECTED_TESTS="${EXPECTED_TESTS:-23}"
 EXPECTED_UI_TESTS="${EXPECTED_UI_TESTS:-3}"
 BUNDLE_ID=org.personal.watchlink.app
 mkdir -p build
