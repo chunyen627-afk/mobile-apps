@@ -18,7 +18,8 @@ class VoiceNavActivity : Activity() {
         val listen = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-TW")
-            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            // 這支手錶沒有中文離線語言包：要求離線會直接顯示「無法使用語音搜尋功能」，所以預設走連網辨識。
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, intent.getBooleanExtra("offline", false))
             .putExtra(RecognizerIntent.EXTRA_PROMPT, "要導航到哪裡？")
         // 手錶上有兩個程式能聽寫，不指定會跳出選擇畫面；騎車時不能多點一下，固定用 Google 語音。
         val google = Intent(listen).setPackage("com.google.android.tts")
