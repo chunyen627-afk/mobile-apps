@@ -14,6 +14,10 @@ class BootReceiver : BroadcastReceiver() {
 /** 通知上的按鈕與滑掉通知：把動作傳回 iPhone。 */
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.getBooleanExtra(FindAlert.EXTRA_STOP_FIND, false)) {
+            BridgeService.instance?.findAlert?.stop()
+            return
+        }
         val uid = intent.getLongExtra(BridgeService.EXTRA_UID, 0)
         val positive = intent.getBooleanExtra(BridgeService.EXTRA_POSITIVE, false)
         BridgeService.instance?.link?.performAction(uid, positive)

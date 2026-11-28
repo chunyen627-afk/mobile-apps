@@ -199,9 +199,20 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         enqueue(Op.Write(cp, Ancs.buildPerformAction(uid, positive)))
     }
 
+    /** 每次同步前先回報手錶狀態；由服務提供內容。 */
+    var statusProvider: (() -> String?)? = null
+
+    /** 送一則訊息給 iPhone 端 App。App 沒在執行時回傳 false。 */
+    fun sendToPhone(json: String): Boolean {
+        val rx = companionRx ?: return false
+        for (chunk in Framing.split(json.toByteArray(), COMPANION_CHUNK)) enqueue(Op.Write(rx, chunk))
+        return true
+    }
+
     /** 向 iPhone 端 App 要一次最新資料。App 沒在執行時不做事。 */
     fun requestSync() {
         val rx = companionRx ?: return
+        statusProvider?.invoke()?.let { sendToPhone(it) }
         for (chunk in Framing.split(SYNC_REQUEST, COMPANION_CHUNK)) enqueue(Op.Write(rx, chunk))
     }
 

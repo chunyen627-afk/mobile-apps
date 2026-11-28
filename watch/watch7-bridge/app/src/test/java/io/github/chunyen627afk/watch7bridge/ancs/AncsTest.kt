@@ -110,6 +110,17 @@ class AncsTest {
         assertArrayEquals(bytes(7), r.feed(bytes(3, 7)))
     }
 
+    @Test fun stepMathAndStatusMessage() {
+        val math = io.github.chunyen627afk.watch7bridge.StepMath
+        assertEquals(1500, math.todaySteps(total = 11500, base = 10000, carried = 0))
+        assertEquals(2300, math.todaySteps(total = 300, base = 0, carried = 2000))
+        assertEquals(0, math.todaySteps(total = 5, base = 10, carried = 0))
+        assertEquals(
+            "{\"t\":\"status\",\"battery\":81,\"charging\":true,\"steps\":4321,\"atMs\":7}",
+            math.statusJson(81, true, 4321, 7),
+        )
+    }
+
     @Test fun amsRoundTrip() {
         assertArrayEquals(bytes(2, 0, 2), Ams.buildSubscribe(Ams.ENTITY_TRACK, Ams.TRACK_ARTIST, Ams.TRACK_TITLE))
         val u = Ams.parseUpdate(bytes(2, 2, 0) + "歌名".toByteArray())!!

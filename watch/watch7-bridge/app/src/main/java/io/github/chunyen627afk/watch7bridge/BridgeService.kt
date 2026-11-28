@@ -30,6 +30,10 @@ class BridgeService : Service(), LinkListener {
 
     internal lateinit var tripDisplay: TripDisplay
         private set
+    lateinit var steps: StepCounter
+        private set
+    lateinit var findAlert: FindAlert
+        private set
     private val navUids = HashSet<Long>()
 
     var stateText = "啟動中"
@@ -64,7 +68,11 @@ class BridgeService : Service(), LinkListener {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
         rules = AppRules(this)
+        steps = StepCounter(this)
+        steps.start()
+        findAlert = FindAlert(this)
         link = LinkManager(this, this)
+        link.statusProvider = { watchStatusJson() }
         media = MediaBridge(this) { link.mediaCommand(it) }
         instance = this
         link.start()
@@ -83,6 +91,8 @@ class BridgeService : Service(), LinkListener {
 
     override fun onDestroy() {
         tripDisplay.clear()
+        steps.stop()
+        findAlert.stop()
         link.stop()
         media.release()
         instance = null
@@ -198,6 +208,10 @@ class BridgeService : Service(), LinkListener {
         runCatching {
             val o = org.json.JSONObject(json)
             if (o.optString("t") == "navigation") { tripDisplay.receive(o); return }
+            if (o.optString("t") == "find") {
+                if (o.optBoolean("on", true)) findAlert.start() else findAlert.stop()
+                return
+            }
             if (o.optString("t") != "snapshot") return
             val w = o.optJSONObject("weather")
             weatherText = if (w == null) "" else
@@ -219,6 +233,14 @@ class BridgeService : Service(), LinkListener {
             lastSnapshotAt = System.currentTimeMillis()
         }
         onChanged?.invoke()
+    }
+
+    /** 手錶電量、是否充電、今日步數。 */
+    fun watchStatusJson(): String {
+        steps.start()
+        val bm = getSystemService(android.os.BatteryManager::class.java)
+        val level = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        return StepMath.statusJson(level, bm?.isCharging == true, steps.today, System.currentTimeMillis())
     }
 
     // ---------------------------------------------------------------- 輔助

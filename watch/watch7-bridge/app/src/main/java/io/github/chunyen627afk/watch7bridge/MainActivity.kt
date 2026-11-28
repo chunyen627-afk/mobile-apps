@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var media: TextView
     private lateinit var companion: TextView
+    private var askedSteps = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +42,14 @@ class MainActivity : Activity() {
         col.addView(row)
 
         button(col, "同步天氣與行程") { svc()?.link?.syncFromScreen() }
+        button(col, "尋找 iPhone") {
+            val sent = svc()?.link?.sendToPhone("{\"t\":\"find\"}") == true
+            android.widget.Toast.makeText(
+                this,
+                if (sent) "已請 iPhone 響鈴" else "尚未連上工具箱，請先在 iPhone 開啟手錶連結",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
         button(col, "自動顯示導航") {
             if (android.provider.Settings.canDrawOverlays(this)) svc()?.tripDisplay?.showCurrent()
             else {
@@ -81,6 +90,14 @@ class MainActivity : Activity() {
         } else {
             requestPermissions(BridgeService.REQUIRED_PERMISSIONS, 1)
         }
+        // 步數是選用功能：沒有授權也不影響通知
+        if (BridgeService.hasPermissions(this) &&
+            checkSelfPermission(android.Manifest.permission.ACTIVITY_RECOGNITION) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !askedSteps
+        ) {
+            askedSteps = true
+            requestPermissions(arrayOf(android.Manifest.permission.ACTIVITY_RECOGNITION), 2)
+        }
         BridgeService.onChanged = { runOnUiThread { refresh() } }
         refresh()
     }
@@ -93,6 +110,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (BridgeService.hasPermissions(this)) BridgeService.start(this)
+        svc()?.steps?.start()
         refresh()
     }
 
@@ -111,6 +129,7 @@ class MainActivity : Activity() {
         val last = s.link.lastReadyAt
         info.text = buildString {
             if (s.battery >= 0) append("iPhone 電量 ${s.battery}%\n")
+            if (s.steps.today >= 0) append("今日 ${s.steps.today} 步\n")
             if (last > 0) append("上次連線 " + SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date(last)))
         }
         companion.text = when {
