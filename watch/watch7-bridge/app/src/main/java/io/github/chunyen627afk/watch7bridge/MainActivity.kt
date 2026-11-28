@@ -40,7 +40,7 @@ class MainActivity : Activity() {
         button(row, "⏭") { svc()?.link?.mediaCommand(Ams.CMD_NEXT) }
         col.addView(row)
 
-        button(col, "同步天氣與行程") { svc()?.link?.requestSync() }
+        button(col, "同步天氣與行程") { svc()?.link?.syncFromScreen() }
         button(col, "自動顯示導航") {
             if (android.provider.Settings.canDrawOverlays(this)) svc()?.tripDisplay?.showCurrent()
             else {
@@ -50,7 +50,7 @@ class MainActivity : Activity() {
             }
         }
         button(col, "通知開關") { startActivity(Intent(this, AppsActivity::class.java)) }
-        button(col, "重新連線") { svc()?.link?.kick() }
+        button(col, "重新連線") { svc()?.link?.rediscoverPhone() }
         button(col, "配對 iPhone") { svc()?.link?.startPairing() }
         button(col, "清除配對") { svc()?.link?.forget() }
         text(col, 11f).text =
@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             if (last > 0) append("上次連線 " + SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date(last)))
         }
         companion.text = when {
-            !s.companionAvailable && s.lastSnapshotAt == 0L -> "iPhone 端 App 未執行"
+            !s.companionAvailable -> "尚未連上工具箱。請在 iPhone 開啟「手錶連結」，再點下方同步。"
             s.weatherText.isBlank() && s.eventText.isBlank() -> "尚未收到天氣與行程"
             else -> listOf(s.weatherText, s.eventText).filter { it.isNotBlank() }.joinToString("\n")
         }

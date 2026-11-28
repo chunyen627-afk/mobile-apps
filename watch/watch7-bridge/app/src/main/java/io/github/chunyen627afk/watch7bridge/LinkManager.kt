@@ -73,6 +73,8 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     private var server: BluetoothGattServer? = null
     private var advertising = false
     private var directAttempts = 0
+    private var refreshBeforeDiscovery = false
+    private var waitingForFreshServices = false
     private var discoverRetries = 0
     private var started = false
 
@@ -176,6 +178,20 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     fun kick() {
         if (state == LinkState.READY || state == LinkState.PAIRING) return
         reconnect(resetBackoff = true)
+    }
+
+    /** Reconnect only this bonded phone. A stale Android service list can omit a newly opened iOS app. */
+    fun rediscoverPhone() {
+        if (state == LinkState.PAIRING || bondedAddress == null) {
+            kick()
+            return
+        }
+        refreshBeforeDiscovery = true
+        reconnect(resetBackoff = true)
+    }
+
+    fun syncFromScreen() {
+        if (state == LinkState.READY && companionRx != null) requestSync() else rediscoverPhone()
     }
 
     fun performAction(uid: Long, positive: Boolean) {
@@ -303,6 +319,8 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     }
 
     private fun closeGatt() {
+        waitingForFreshServices = false
+        main.removeCallbacks(opTimeout)
         main.removeCallbacks(connectTimeout)
         gatt?.let {
             runCatching { it.disconnect() }
@@ -388,6 +406,24 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         setState(LinkState.DISCOVERING, "探索服務")
         // iPhone 會自己發起 MTU 協商；由手錶要求時連線會逾時，所以直接探索服務
         g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        if (waitingForFreshServices) return
+        if (refreshBeforeDiscovery) {
+            refreshBeforeDiscovery = false
+            // Wear OS has no public cache invalidation API. Ordinary discovery still works
+            // on systems that do not expose this optional, device-specific operation.
+            val refreshed = runCatching { BluetoothGatt::class.java.getMethod("refresh").invoke(g) == true }
+                .getOrDefault(false)
+            if (refreshed) {
+                waitingForFreshServices = true
+                main.postDelayed({
+                    if (g === gatt) {
+                        waitingForFreshServices = false
+                        if (!g.discoverServices()) scheduleReconnect()
+                    }
+                }, 1300)
+                return
+            }
+        }
         if (!g.discoverServices()) scheduleReconnect()
     }
 
@@ -418,15 +454,18 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-            main.post { if (g === gatt) g.discoverServices() }
+            main.post { if (g === gatt && !waitingForFreshServices) g.discoverServices() }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            main.post { if (g === gatt) onDiscovered(g) }
+            main.post {
+                if (g !== gatt || waitingForFreshServices) return@post
+                if (status == BluetoothGatt.GATT_SUCCESS) onDiscovered(g) else scheduleReconnect()
+            }
         }
 
         override fun onServiceChanged(g: BluetoothGatt) {
-            main.post { if (g === gatt) g.discoverServices() }
+            main.post { if (g === gatt && !waitingForFreshServices) g.discoverServices() }
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {

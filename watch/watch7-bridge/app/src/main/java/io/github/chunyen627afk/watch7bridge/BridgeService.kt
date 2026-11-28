@@ -202,16 +202,16 @@ class BridgeService : Service(), LinkListener {
                     w.optDouble("highC"), w.optDouble("lowC"), w.optInt("rainPercent"),
                 )
             val events = o.optJSONArray("events")
-            val first = if (events != null && events.length() > 0) events.getJSONObject(0) else null
-            eventText = if (first == null) "" else {
-                val start = java.util.Date(first.optLong("startMs"))
-                val time = if (first.optBoolean("allDay")) {
-                    java.text.SimpleDateFormat("M/d", java.util.Locale.TAIWAN).format(start) + " 整天"
-                } else {
-                    java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.TAIWAN).format(start)
-                }
-                time + " " + first.optString("title")
+            val date = java.text.SimpleDateFormat("M/d", java.util.Locale.TAIWAN)
+            val dateTime = java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.TAIWAN)
+            val upcoming = (0 until minOf(events?.length() ?: 0, 5)).mapNotNull { index ->
+                val event = events?.optJSONObject(index) ?: return@mapNotNull null
+                val start = java.util.Date(event.optLong("startMs"))
+                val whenText = if (event.optBoolean("allDay")) date.format(start) + " 整天" else dateTime.format(start)
+                "$whenText ${event.optString("title")}"
             }
+            eventText = upcoming.joinToString("\n")
+            android.util.Log.i("Watch7Bridge", "snapshot weather=${w != null} events=${upcoming.size}")
             lastSnapshotAt = System.currentTimeMillis()
         }
         onChanged?.invoke()
