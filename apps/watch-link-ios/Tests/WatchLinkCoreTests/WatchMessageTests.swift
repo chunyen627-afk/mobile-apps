@@ -1,0 +1,57 @@
+import XCTest
+@testable import WatchLinkCore
+
+final class WatchMessageTests: XCTestCase {
+
+    private var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Asia/Taipei")!
+        return c
+    }
+
+    private func date(_ y: Int, _ m: Int, _ d: Int) -> Date {
+        calendar.date(from: DateComponents(year: y, month: m, day: d, hour: 12))!
+    }
+
+    func testParsesWatchMessages() {
+        XCTAssertEqual(WatchMessage.parse(Data("{\"t\":\"sync\"}".utf8)), .sync)
+        XCTAssertEqual(WatchMessage.parse(Data("{\"t\":\"find\"}".utf8)), .findPhone)
+        let status = WatchMessage.parse(Data("{\"t\":\"status\",\"battery\":81,\"charging\":true,\"steps\":4321,\"atMs\":1700000000000}".utf8))
+        XCTAssertEqual(status, .status(WatchStatus(battery: 81, charging: true, steps: 4321, atMs: 1_700_000_000_000)))
+    }
+
+    func testStatusToleratesMissingFieldsAndRejectsUnknown() {
+        XCTAssertEqual(WatchMessage.parse(Data("{\"t\":\"status\"}".utf8)),
+                       .status(WatchStatus(battery: -1, charging: false, steps: -1, atMs: 0)))
+        XCTAssertNil(WatchMessage.parse(Data("{\"t\":\"other\"}".utf8)))
+        XCTAssertNil(WatchMessage.parse(Data("garbage".utf8)))
+    }
+
+    func testFindWatchCommandIsValidJson() throws {
+        let on = try JSONSerialization.jsonObject(with: PhoneCommand.findWatch(on: true)) as? [String: Any]
+        XCTAssertEqual(on?["t"] as? String, "find")
+        XCTAssertEqual(on?["on"] as? Bool, true)
+        let off = try JSONSerialization.jsonObject(with: PhoneCommand.findWatch(on: false)) as? [String: Any]
+        XCTAssertEqual(off?["on"] as? Bool, false)
+    }
+
+    func testRecordKeepsDailyMaximumAndTrimsOldDays() {
+        var h = StepHistory.record([:], day: "2026-11-28", steps: 3000)
+        h = StepHistory.record(h, day: "2026-11-28", steps: 2500)
+        XCTAssertEqual(h["2026-11-28"], 3000)
+        h = StepHistory.record(h, day: "2026-11-28", steps: -1)
+        XCTAssertEqual(h["2026-11-28"], 3000)
+        h = StepHistory.record(h, day: "2026-11-29", steps: 10, keep: 1)
+        XCTAssertEqual(h, ["2026-11-29": 10])
+    }
+
+    func testStreakCountsBackFromYesterdayWhenTodayIsNotDone() {
+        let history = ["2026-11-25": 9000, "2026-11-26": 8000, "2026-11-27": 12000, "2026-11-28": 500]
+        XCTAssertEqual(StepHistory.streak(history, goal: 8000, today: date(2026, 11, 28), calendar: calendar), 3)
+        XCTAssertEqual(StepHistory.streak(history, goal: 8000, today: date(2026, 11, 27), calendar: calendar), 3)
+        XCTAssertEqual(StepHistory.streak(history, goal: 10000, today: date(2026, 11, 28), calendar: calendar), 1)
+        XCTAssertEqual(StepHistory.streak([:], goal: 8000, today: date(2026, 11, 28), calendar: calendar), 0)
+        XCTAssertEqual(StepHistory.dayKey(date(2026, 1, 5), calendar: calendar), "2026-01-05")
+        XCTAssertEqual(StepHistory.recent(history, days: 3, today: date(2026, 11, 28), calendar: calendar), [8000, 12000, 500])
+    }
+}

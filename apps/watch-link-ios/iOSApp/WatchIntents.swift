@@ -1,0 +1,65 @@
+import AppIntents
+import Foundation
+
+/// Siri 與「捷徑」可用的動作。手錶連結要先在工具箱裡開過，才有連線可用。
+struct FindWatchIntent: AppIntent {
+    static var title: LocalizedStringResource = "尋找手錶"
+    static var description = IntentDescription("讓已連線的手錶響鈴並震動。")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let model = WatchLinkModel.shared, model.findWatch(on: true) else {
+            return .result(dialog: "手錶目前沒有連線。請先開啟工具箱的手錶連結。")
+        }
+        return .result(dialog: "已讓手錶響鈴震動。")
+    }
+}
+
+struct StopFindWatchIntent: AppIntent {
+    static var title: LocalizedStringResource = "停止手錶響鈴"
+    static var description = IntentDescription("停止尋找手錶的響鈴與震動。")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let model = WatchLinkModel.shared, model.findWatch(on: false) else {
+            return .result(dialog: "手錶目前沒有連線。")
+        }
+        return .result(dialog: "已停止。")
+    }
+}
+
+struct WatchStatusIntent: AppIntent {
+    static var title: LocalizedStringResource = "手錶狀態"
+    static var description = IntentDescription("回報手錶電量、今日步數與連續達標天數。")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let model = WatchLinkModel.shared else {
+            return .result(dialog: "請先開啟工具箱的手錶連結。")
+        }
+        var parts: [String] = []
+        if let status = model.watchStatus, status.battery >= 0 {
+            parts.append("手錶電量 \(status.battery)%")
+        }
+        parts.append("今天 \(model.todaySteps) 步，目標 \(model.stepGoal) 步")
+        if model.streak > 0 { parts.append("連續達標 \(model.streak) 天") }
+        return .result(dialog: IntentDialog(stringLiteral: parts.joined(separator: "，") + "。"))
+    }
+}
+
+struct WatchLinkShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: FindWatchIntent(),
+            phrases: ["用\(.applicationName)尋找手錶", "\(.applicationName)找手錶"],
+            shortTitle: "尋找手錶",
+            systemImageName: "applewatch.radiowaves.left.and.right"
+        )
+        AppShortcut(
+            intent: WatchStatusIntent(),
+            phrases: ["\(.applicationName)手錶狀態", "用\(.applicationName)看手錶電量"],
+            shortTitle: "手錶狀態",
+            systemImageName: "applewatch"
+        )
+    }
+}

@@ -1,6 +1,7 @@
 import EventKit
 import Foundation
 import UIKit
+import UserNotifications
 import WatchLinkCore
 
 struct Place: Identifiable, Equatable {
@@ -27,6 +28,8 @@ struct Place: Identifiable, Equatable {
 /// App 的狀態：設定、天氣、行事曆，以及要送給手錶的資料。
 @MainActor
 final class WatchLinkModel: ObservableObject {
+    /// 給捷徑使用：目前執行中的手錶連結。
+    static weak var shared: WatchLinkModel?
     let service = PeripheralService()
     lazy var trip = TripController(service: service)
     private let store = EKEventStore()
@@ -45,6 +48,12 @@ final class WatchLinkModel: ObservableObject {
     @Published var weatherError: String?
     @Published var events: [EventInfo] = []
     @Published var calendarAuthorized = false
+    @Published var watchStatus: WatchStatus?
+    @Published var stepHistory: [String: Int] = [:]
+    @Published var stepGoal: Int {
+        didSet { defaults.set(stepGoal, forKey: "watch.stepGoal") }
+    }
+    @Published var findingWatch = false
 
     let isDemo: Bool
 
@@ -52,6 +61,9 @@ final class WatchLinkModel: ObservableObject {
         isDemo = ProcessInfo.processInfo.arguments.contains("-uiTestDemo")
         placeName = defaults.string(forKey: "place") ?? "台北"
         calendarEnabled = defaults.bool(forKey: "calendarEnabled")
+        let savedGoal = defaults.integer(forKey: "watch.stepGoal")
+        stepGoal = savedGoal > 0 ? savedGoal : 8000
+        stepHistory = (defaults.dictionary(forKey: "watch.stepHistory") as? [String: Int]) ?? [:]
         UIDevice.current.isBatteryMonitoringEnabled = true
         if isDemo {
             loadDemo()
@@ -60,7 +72,53 @@ final class WatchLinkModel: ObservableObject {
             service.snapshotProvider = { [weak self] in
                 await self?.makeSnapshot() ?? Snapshot(nowMs: 0, battery: -1, weather: nil, events: [])
             }
+            service.onWatchMessage = { [weak self] message in
+                Task { @MainActor in self?.handle(message) }
+            }
             service.start()
+        }
+        WatchLinkModel.shared = self
+    }
+
+    // MARK: 手錶狀態、活動與互找
+
+    var todaySteps: Int { max(0, watchStatus?.steps ?? stepHistory[StepHistory.dayKey(Date(), calendar: .current)] ?? 0) }
+
+    var streak: Int { StepHistory.streak(stepHistory, goal: stepGoal, today: Date(), calendar: .current) }
+
+    var recentSteps: [Int] { StepHistory.recent(stepHistory, days: 7, today: Date(), calendar: .current) }
+
+    private func handle(_ message: WatchMessage) {
+        switch message {
+        case .status(let status):
+            watchStatus = status
+            stepHistory = StepHistory.record(stepHistory, day: StepHistory.dayKey(Date(), calendar: .current), steps: status.steps)
+            defaults.set(stepHistory, forKey: "watch.stepHistory")
+        case .findPhone:
+            ringPhone()
+        case .sync:
+            break
+        }
+    }
+
+    /// 讓手錶響鈴震動，或停止。手錶沒連線時回傳 false。
+    @discardableResult
+    func findWatch(on: Bool) -> Bool {
+        let sent = service.send(PhoneCommand.findWatch(on: on))
+        findingWatch = sent && on
+        return sent
+    }
+
+    /// 手錶在找這支 iPhone：以通知鈴聲提醒。靜音或專注模式下系統可能不出聲。
+    private func ringPhone() {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "手錶正在找這支 iPhone"
+            content.body = "點一下即可停止。"
+            content.sound = .defaultRingtone
+            center.add(UNNotificationRequest(identifier: "watch.findPhone", content: content, trigger: nil))
         }
     }
 
@@ -140,5 +198,12 @@ final class WatchLinkModel: ObservableObject {
             EventInfo(title: "示範行程：晚餐", startMs: now + 18_000_000, endMs: now + 21_600_000, allDay: false, location: ""),
         ]
         service.stateText = "示範模式（未啟動藍牙）"
+        watchStatus = WatchStatus(battery: 76, charging: false, steps: 5230, atMs: now)
+        let today = Date()
+        for (offset, steps) in [9100, 8400, 10250, 7600, 8800, 9300].enumerated() {
+            if let day = Calendar.current.date(byAdding: .day, value: -(offset + 1), to: today) {
+                stepHistory[StepHistory.dayKey(day, calendar: .current)] = steps
+            }
+        }
     }
 }

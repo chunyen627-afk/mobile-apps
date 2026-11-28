@@ -17,6 +17,8 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     /// 由 App 提供目前要送給手錶的資料。
     var snapshotProvider: (() async -> Snapshot)?
+    /// 手錶送來、不是要資料的訊息（狀態回報、尋找手機）。
+    var onWatchMessage: ((WatchMessage) -> Void)?
 
     private var manager: CBPeripheralManager?
     private var tx: CBMutableCharacteristic?
@@ -31,6 +33,15 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
         guard subscribers > 0 else { return }
         queuedTrip = data
         flush()
+    }
+
+    /// 送一則指令給手錶。手錶沒連線時回傳 false。
+    @discardableResult
+    func send(_ data: Data) -> Bool {
+        guard subscribers > 0 else { return false }
+        pending.append(contentsOf: Framing.split(data, maxChunk: chunkSize))
+        flush()
+        return true
     }
 
     func start() {
@@ -135,8 +146,12 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     // MARK: 訊息
 
     private func handle(_ message: Data) {
-        guard let request = try? JSONDecoder().decode(WatchRequest.self, from: message),
-              request.t == "sync", let provider = snapshotProvider else { return }
+        guard let parsed = WatchMessage.parse(message) else { return }
+        guard parsed == .sync else {
+            onWatchMessage?(parsed)
+            return
+        }
+        guard let provider = snapshotProvider else { return }
         Task { @MainActor in
             let snapshot = await provider()
             guard self.subscribers > 0 else { return }
