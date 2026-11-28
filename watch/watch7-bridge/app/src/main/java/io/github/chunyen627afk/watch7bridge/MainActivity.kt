@@ -58,7 +58,7 @@ class MainActivity : Activity() {
                 else android.widget.Toast.makeText(this, "請在系統設定允許顯示在其他 App 上層", android.widget.Toast.LENGTH_LONG).show()
             }
         }
-        button(col, "相機快門") { startActivity(Intent(this, CameraActivity::class.java)) }
+        button(col, "遙控 iPhone（捲動、播放、快門）") { startActivity(Intent(this, CameraActivity::class.java)) }
         button(col, "匯入 iPhone 聯絡人") { importContacts() }
         button(col, "通知開關") { startActivity(Intent(this, AppsActivity::class.java)) }
         button(col, "重新連線") { svc()?.link?.rediscoverPhone() }

@@ -121,6 +121,18 @@ class AncsTest {
         )
     }
 
+    @Test fun remoteReports() {
+        val r = io.github.chunyen627afk.watch7bridge.RemoteReports
+        assertArrayEquals(bytes(0, 0, 0, 6), r.mouseWheel(6))
+        assertArrayEquals(bytes(0, 0, 0, 0x81), r.mouseWheel(-500))
+        assertEquals(-1, r.wheelFromBezel(-0.1f))
+        assertEquals(4, r.wheelFromBezel(1f))
+        assertEquals(40, r.wheelFromBezel(100f))
+        // 每個集合都要有結尾，且報告編號出現在描述元裡
+        assertEquals(3, r.DESCRIPTOR.count { it == 0xC0.toByte() })
+        assertEquals(0xC0.toByte(), r.DESCRIPTOR.last())
+    }
+
     @Test fun amsRoundTrip() {
         assertArrayEquals(bytes(2, 0, 2), Ams.buildSubscribe(Ams.ENTITY_TRACK, Ams.TRACK_ARTIST, Ams.TRACK_TITLE))
         val u = Ams.parseUpdate(bytes(2, 2, 0) + "歌名".toByteArray())!!
