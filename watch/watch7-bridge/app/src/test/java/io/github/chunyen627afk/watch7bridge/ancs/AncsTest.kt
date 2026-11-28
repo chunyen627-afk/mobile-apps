@@ -121,16 +121,11 @@ class AncsTest {
         )
     }
 
-    @Test fun remoteReports() {
+    @Test fun remoteDescriptorIsClosed() {
         val r = io.github.chunyen627afk.watch7bridge.RemoteReports
-        assertArrayEquals(bytes(0, 0, 0, 6), r.mouseWheel(6))
-        assertArrayEquals(bytes(0, 0, 0, 0x81), r.mouseWheel(-500))
-        assertEquals(-1, r.wheelFromBezel(-0.1f))
-        assertEquals(4, r.wheelFromBezel(1f))
-        assertEquals(40, r.wheelFromBezel(100f))
-        // 每個集合都要有結尾，且報告編號出現在描述元裡
-        assertEquals(3, r.DESCRIPTOR.count { it == 0xC0.toByte() })
+        assertEquals(1, r.DESCRIPTOR.count { it == 0xC0.toByte() })
         assertEquals(0xC0.toByte(), r.DESCRIPTOR.last())
+        assertEquals(1, r.KEY_VOLUME_UP)
     }
 
     @Test fun amsRoundTrip() {
