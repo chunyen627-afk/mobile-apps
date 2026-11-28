@@ -209,6 +209,19 @@ class VoiceNavActivity : Activity() {
 
     private fun send() {
         val message = VoiceCommand.toMessage(heard) ?: return
+        if (VoiceEngine.useWatchMaps(this) && !message.contains("navigate_stop")) {
+            // 交給手錶內建的 Google 地圖：手錶自己要能上網（Wi-Fi 或熱點）
+            val place = android.net.Uri.encode(VoiceCommand.destination(heard))
+            val maps = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("google.navigation:q=$place&mode=l"))
+                .setPackage("com.google.android.apps.maps")
+            try {
+                startActivity(maps)
+                finish()
+            } catch (_: android.content.ActivityNotFoundException) {
+                finishWith("這支手錶沒有 Google 地圖")
+            }
+            return
+        }
         val sent = BridgeService.instance?.link?.sendToPhone(message) == true
         finishWith(
             when {
@@ -258,6 +271,22 @@ class VoiceNavActivity : Activity() {
             activity.runOnUiThread { activity.onHeard(text, problem) }
         }
     }
+}
+
+/** 語音導航確定後使用哪一邊：iPhone 的 Apple 地圖（預設，只靠藍牙），或手錶內建的 Google 地圖（手錶要上網）。 */
+object VoiceEngine {
+    private const val KEY = "watch_maps"
+
+    private fun prefs(ctx: android.content.Context) = ctx.getSharedPreferences("voice", android.content.Context.MODE_PRIVATE)
+
+    fun useWatchMaps(ctx: android.content.Context) = prefs(ctx).getBoolean(KEY, false)
+
+    fun toggle(ctx: android.content.Context) {
+        prefs(ctx).edit().putBoolean(KEY, !useWatchMaps(ctx)).apply()
+    }
+
+    fun label(ctx: android.content.Context) =
+        if (useWatchMaps(ctx)) "語音導航用：手錶 Google 地圖（需上網）" else "語音導航用：iPhone Apple 地圖"
 }
 
 /** 把文字轉成送給 iPhone 的導航訊息。純文字處理，可在電腦上測試。 */

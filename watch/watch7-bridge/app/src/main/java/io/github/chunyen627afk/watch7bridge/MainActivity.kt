@@ -42,6 +42,12 @@ class MainActivity : Activity() {
         col.addView(row)
 
         button(col, "語音導航") { startActivity(Intent(this, VoiceNavActivity::class.java)) }
+        // 語音說完並確定後，要交給哪一邊導航
+        lateinit var engine: Button
+        engine = button(col, VoiceEngine.label(this)) {
+            VoiceEngine.toggle(this)
+            engine.text = VoiceEngine.label(this)
+        }
         button(col, "同步天氣與行程") { svc()?.link?.syncFromScreen() }
         button(col, "尋找 iPhone") {
             val sent = svc()?.link?.sendToPhone("{\"t\":\"find\"}") == true
