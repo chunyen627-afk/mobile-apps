@@ -11,7 +11,11 @@ object Ams {
     const val CMD_VOLUME_DOWN = 6
 
     const val ENTITY_PLAYER = 0
+    const val ENTITY_QUEUE = 1
     const val ENTITY_TRACK = 2
+
+    const val QUEUE_INDEX = 0
+    const val QUEUE_COUNT = 1
 
     const val PLAYER_PLAYBACK_INFO = 1
     const val PLAYER_VOLUME = 2

@@ -527,6 +527,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
                 enqueue(Op.Notify(eu))
                 enqueue(Op.Write(eu, Ams.buildSubscribe(Ams.ENTITY_TRACK, Ams.TRACK_ARTIST, Ams.TRACK_TITLE)))
                 enqueue(Op.Write(eu, Ams.buildSubscribe(Ams.ENTITY_PLAYER, Ams.PLAYER_PLAYBACK_INFO, Ams.PLAYER_VOLUME)))
+                enqueue(Op.Write(eu, Ams.buildSubscribe(Ams.ENTITY_QUEUE, Ams.QUEUE_INDEX, Ams.QUEUE_COUNT)))
             }
         }
         val companion = g.getService(COMPANION_SERVICE)

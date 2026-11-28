@@ -160,7 +160,8 @@ class MainActivity : Activity() {
         media.text = when {
             s.trackTitle.isBlank() -> "沒有正在播放的媒體"
             else -> (if (s.playing) "▶ " else "⏸ ") + s.trackTitle +
-                (if (s.trackArtist.isBlank()) "" else "\n" + s.trackArtist)
+                (if (s.trackArtist.isBlank()) "" else "\n" + s.trackArtist) +
+                (if (s.queueIndex >= 0 && s.queueCount > 1) "\n第 ${s.queueIndex + 1} 首／共 ${s.queueCount} 首" else "")
         }
     }
 

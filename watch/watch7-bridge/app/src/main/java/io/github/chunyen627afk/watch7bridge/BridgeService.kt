@@ -55,6 +55,11 @@ class BridgeService : Service(), LinkListener {
     var lastSnapshotAt = 0L
         private set
     var contactsText = ""
+    /** 目前曲目在播放佇列中的位置（從 0 起算）與佇列長度；App 沒提供時為 -1 與 0。 */
+    var queueIndex = -1
+        private set
+    var queueCount = 0
+        private set
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -189,6 +194,10 @@ class BridgeService : Service(), LinkListener {
             Ams.ENTITY_TRACK -> when (update.attribute) {
                 Ams.TRACK_TITLE -> trackTitle = update.value
                 Ams.TRACK_ARTIST -> trackArtist = update.value
+            }
+            Ams.ENTITY_QUEUE -> when (update.attribute) {
+                Ams.QUEUE_INDEX -> queueIndex = update.value.toIntOrNull() ?: -1
+                Ams.QUEUE_COUNT -> queueCount = update.value.toIntOrNull() ?: 0
             }
             Ams.ENTITY_PLAYER -> when (update.attribute) {
                 Ams.PLAYER_PLAYBACK_INFO -> playing = Ams.isPlaying(update.value)
