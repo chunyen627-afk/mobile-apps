@@ -20,6 +20,14 @@ class AppRules(ctx: Context) {
     fun isAllowed(appId: String): Boolean =
         appId !in prefs.getStringSet(KEY_BLOCKED, emptySet()).orEmpty()
 
+    fun isQuiet(appId: String): Boolean =
+        appId in prefs.getStringSet("quiet", emptySet()).orEmpty()
+
+    fun setQuiet(appId: String, quiet: Boolean) {
+        val current = prefs.getStringSet("quiet", emptySet()).orEmpty()
+        prefs.edit().putStringSet("quiet", if (quiet) current + appId else current - appId).apply()
+    }
+
     fun setAllowed(appId: String, allowed: Boolean) {
         val cur = prefs.getStringSet(KEY_BLOCKED, emptySet()).orEmpty()
         val next = if (allowed) cur - appId else cur + appId

@@ -1,6 +1,6 @@
 # Mobile Apps
 
-[Watch7 橋接 0.3.1](watch/watch7-bridge) 搭配 iPhone 工具箱。藍牙重新探索及天氣、行事曆同步已在實機驗證。
+[Watch7 橋接 0.3.2](watch/watch7-bridge) 搭配 iPhone 工具箱。藍牙重新探索及天氣、行事曆同步已在實機驗證。
 
 個人手機 App 專案集。每個 App 有獨立目錄、使用說明與編譯流程。
 

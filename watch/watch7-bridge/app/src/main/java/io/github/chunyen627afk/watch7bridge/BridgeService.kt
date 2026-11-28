@@ -122,8 +122,10 @@ class BridgeService : Service(), LinkListener {
         if (event.preExisting && !isCall) return
         if (!rules.isAllowed(attrs.appId)) return
         val isNav = attrs.appId in NAV_APPS
-        val quiet = event.silent || event.eventId == Ancs.EVENT_MODIFIED
+        val muted = rules.isQuiet(attrs.appId)
+        val quiet = muted || event.silent || event.eventId == Ancs.EVENT_MODIFIED
         val channel = when {
+            muted -> CH_QUIET
             isCall -> CH_CALL
             isNav -> CH_NAV
             quiet -> CH_QUIET
@@ -143,6 +145,7 @@ class BridgeService : Service(), LinkListener {
             .setCategory(if (isCall) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(if (isCall) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
 
+        if (muted) b.setSilent(true)
         parseAncsDate(attrs.date)?.let { b.setWhen(it).setShowWhen(true) }
 
         if (event.hasPositive) {
@@ -156,7 +159,8 @@ class BridgeService : Service(), LinkListener {
         if (isNav) {
             // 導航提示只留最新一則，並讓螢幕亮起
             b.setGroup(null).setCategory(NotificationCompat.CATEGORY_NAVIGATION)
-                .setPriority(NotificationCompat.PRIORITY_MAX).setOnlyAlertOnce(false)
+                .setPriority(if (muted) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
+                .setOnlyAlertOnce(muted)
             nm.notify(TAG_NAV, ID_NAV, b.build())
             navUids.add(event.uid)
             return
