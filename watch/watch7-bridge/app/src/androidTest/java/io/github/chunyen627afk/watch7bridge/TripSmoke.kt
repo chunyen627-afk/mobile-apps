@@ -14,9 +14,26 @@ import java.util.UUID
 
 /** 測試 APK 才有此入口，傳送模擬的 iPhone 訊息給正式的解碼與畫面處理。 */
 class TripSmoke : Instrumentation() {
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    private var checkLine = false
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        checkLine = arguments?.getString("scenario") == "line"
+        start()
+    }
 
     override fun onStart() {
+        if (checkLine) {
+            val results = Bundle()
+            try {
+                checkLineNotifications()
+                results.putString("result", "PASS: sender, group subtitle fallback, message, removal (notification and app)")
+                finish(Activity.RESULT_OK, results)
+            } catch (error: Throwable) {
+                results.putString("error", error.stackTraceToString())
+                finish(Activity.RESULT_CANCELED, results)
+            }
+            return
+        }
         val id = UUID.randomUUID().toString()
         val results = Bundle()
         try {
