@@ -33,6 +33,7 @@ class VoiceNavActivity : Activity() {
     private lateinit var label: TextView
     private lateinit var buttons: LinearLayout
     private lateinit var confirm: Button
+    private lateinit var column: LinearLayout
     private var startedAt = 0L
     private var floor = 0
     private var spoke = false
@@ -67,7 +68,7 @@ class VoiceNavActivity : Activity() {
             addView(again, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(confirm, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        val column = LinearLayout(this).apply {
+        column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             // 圓形錶面：左右與上下都留白，按鈕才不會被邊緣切掉
@@ -86,13 +87,56 @@ class VoiceNavActivity : Activity() {
         BridgeService.instance?.link?.probe(10_000)
         // 測試用：當作 iPhone 沒回應，走一次自動修復
         if (intent.getBooleanExtra("heal", false)) { BridgeService.instance?.link?.debugHeal(); finish(); return }
+        // 測試用：顯示一段假的導航，檢查恆亮與叫回
+        if (intent.getBooleanExtra("tripdemo", false)) {
+            BridgeService.instance?.tripDisplay?.receive(org.json.JSONObject(
+                "{\"trip\":\"demo\",\"state\":\"guiding\",\"arrow\":\"↱\",\"meters\":250,\"text\":\"向右轉進入中山北路二段，然後靠左行駛接民權東路\",\"path\":[0,0,0,120,60,180,160,180],\"turn\":[0,120]}"))
+            finish()
+            return
+        }
+        // 導航進行中：先問要回到導航畫面、結束，還是換目的地
+        if (!intent.hasExtra("demo") && BridgeService.instance?.tripDisplay?.active == true) {
+            showTripMenu()
+            return
+        }
         // 檢查版面用：直接顯示確認畫面，不錄音
         intent.getStringExtra("demo")?.let { onHeard(it, ""); return }
+        beginOrAsk()
+    }
+
+    private fun beginOrAsk() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             begin()
         } else {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST)
         }
+    }
+
+    private fun showTripMenu() {
+        val menu = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(70, 60, 70, 60)
+        }
+        fun item(title: String, action: () -> Unit) = menu.addView(Button(this).apply {
+            text = title
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        item("回到導航") {
+            BridgeService.instance?.tripDisplay?.showCurrent()
+            finish()
+        }
+        item("換目的地") {
+            setContentView(column)
+            beginOrAsk()
+        }
+        item("結束導航") {
+            val sent = BridgeService.instance?.link?.sendToPhone("{\"t\":\"navigate_stop\"}") == true
+            finishWith(if (sent) "已結束導航" else "尚未連上 iPhone 的工具箱")
+        }
+        setContentView(menu)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

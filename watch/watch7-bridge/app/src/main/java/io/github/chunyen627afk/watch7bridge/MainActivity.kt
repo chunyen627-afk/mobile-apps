@@ -57,14 +57,7 @@ class MainActivity : Activity() {
                 android.widget.Toast.LENGTH_SHORT,
             ).show()
         }
-        button(col, "自動顯示導航") {
-            if (android.provider.Settings.canDrawOverlays(this)) svc()?.tripDisplay?.showCurrent()
-            else {
-                val access = Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
-                if (access.resolveActivity(packageManager) != null) startActivity(access)
-                else android.widget.Toast.makeText(this, "請在系統設定允許顯示在其他 App 上層", android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
+        button(col, "手錶導航") { startActivity(Intent(this, NavActivity::class.java)) }
         button(col, "相機快門與播放鍵") { startActivity(Intent(this, CameraActivity::class.java)) }
         button(col, "匯入 iPhone 聯絡人") { importContacts() }
         button(col, "通知開關") { startActivity(Intent(this, AppsActivity::class.java)) }
