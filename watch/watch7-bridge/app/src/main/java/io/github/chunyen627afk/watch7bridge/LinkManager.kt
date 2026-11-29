@@ -83,6 +83,13 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     private var companionRx: BluetoothGattCharacteristic? = null
     private var mtu = 23
     private var mtuProbe = false
+    // iPhone 端 App 重新啟動後，藍牙還連著但訂閱已失效；用「送出後有沒有回應」判斷並自動修復
+    private var probing = false
+    private var healStage = 0
+    private var lastProbeAt = 0L
+    private var nextHealAt = 0L
+    private var heldVoice: ByteArray? = null
+    private var heldVoiceAt = 0L
     private val companionIn = Reassembler()
     private val assembler = AttributeAssembler()
     private val pendingEvents = HashMap<Long, AncsEvent>()
@@ -213,10 +220,16 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         return true
     }
 
-    val canSendToPhone: Boolean get() = companionRx != null
+    val canSendToPhone: Boolean get() = companionRx != null || healStage in 1..2
 
     /** 把一段錄音交給 iPhone 辨識。封包大小依連線實際協商到的 MTU，錄音才不會傳太久。 */
     fun sendVoice(audio: ByteArray): Boolean {
+        if (probing || healStage in 1..2) {
+            // 還在確認 iPhone 有沒有在聽（或正在重新訂閱）：先留著，確認後再送
+            heldVoice = audio
+            heldVoiceAt = SystemClock.elapsedRealtime()
+            return true
+        }
         val rx = companionRx ?: return false
         // iPhone 一連上就會協商大封包，但系統不會主動告訴我們結果；送錄音前問一次（已協商過時不會再佔用無線電）。
         if (mtu <= 23) ops.add(Op.Mtu)
@@ -229,6 +242,56 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         val rx = companionRx ?: return
         statusProvider?.invoke()?.let { sendToPhone(it) }
         for (chunk in Framing.split(SYNC_REQUEST, COMPANION_CHUNK)) enqueue(Op.Write(rx, chunk))
+        val now = SystemClock.elapsedRealtime()
+        lastProbeAt = now
+        if (healStage > 2 && now > nextHealAt) healStage = 0
+        if (!probing) {
+            probing = true
+            main.postDelayed(replyTimeout, REPLY_LIMIT_MS)
+        }
+    }
+
+    /** 確認 iPhone 端 App 還在聽；距離上次確認不到 [minGapMs] 就不重複。 */
+    fun probe(minGapMs: Long) {
+        if (state != LinkState.READY || probing) return
+        if (SystemClock.elapsedRealtime() - lastProbeAt < minGapMs) return
+        requestSync()
+    }
+
+    /** 送出同步要求後 iPhone 沒有回應：重連並重新訂閱，試兩次還是不行就先放棄一陣子。 */
+    fun debugHeal() = replyTimeout.run()
+
+    private val replyTimeout = Runnable {
+        probing = false
+        if (state != LinkState.READY) return@Runnable
+        when (healStage++) {
+            0 -> {
+                // 在原連線上重新探索在這支手錶上找不到服務（實測），所以直接重連並清掉舊的服務清單
+                Log.w(TAG, "phone app silent, reconnecting")
+                rediscoverPhone()
+            }
+            1 -> {
+                Log.w(TAG, "phone app still silent, reconnecting")
+                rediscoverPhone()
+            }
+            else -> {
+                Log.w(TAG, "phone app not answering, giving up for now")
+                heldVoice = null
+                nextHealAt = SystemClock.elapsedRealtime() + HEAL_RETRY_MS
+            }
+        }
+    }
+
+    private fun phoneAlive() {
+        if (probing) {
+            probing = false
+            main.removeCallbacks(replyTimeout)
+        }
+        if (healStage != 0) Log.i(TAG, "phone app answering again")
+        healStage = 0
+        val audio = heldVoice ?: return
+        heldVoice = null
+        if (SystemClock.elapsedRealtime() - heldVoiceAt < HELD_VOICE_MS) sendVoice(audio)
     }
 
     private val periodicSync = object : Runnable {
@@ -400,7 +463,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
                         setState(LinkState.WAITING, "藍牙未開啟")
                     }
                 }
-                Intent.ACTION_SCREEN_ON -> if (state == LinkState.WAITING) kick()
+                Intent.ACTION_SCREEN_ON -> if (state == LinkState.WAITING) kick() else probe(SCREEN_PROBE_GAP_MS)
             }
         }
     }
@@ -470,6 +533,10 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     Log.w(TAG, "disconnected status=$status")
+                    main.removeCallbacks(replyTimeout)
+                    probing = false
+                    healStage = 0
+                    heldVoice = null
                     val wasReady = state == LinkState.READY
                     closeGatt()
                     if (wasReady) {
@@ -511,7 +578,20 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            main.post { if (g === gatt) opDone() }
+            main.post {
+                if (g !== gatt) return@post
+                if (status != BluetoothGatt.GATT_SUCCESS && c.uuid == COMPANION_RX && state == LinkState.READY && healStage == 0) {
+                    // 寫不進去：iPhone 端的服務已經換過，不用等逾時
+                    Log.w(TAG, "companion write failed status=$status")
+                    main.removeCallbacks(replyTimeout)
+                    ops.clear()
+                    opBusy = false
+                    main.removeCallbacks(opTimeout)
+                    replyTimeout.run()
+                    return@post
+                }
+                opDone()
+            }
         }
 
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
@@ -592,7 +672,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
             }
             BATTERY_LEVEL -> if (value.isNotEmpty()) listener.onBattery(value[0].toInt() and 0xFF)
             AMS_ENTITY_UPDATE -> Ams.parseUpdate(value)?.let { listener.onMedia(it) }
-            COMPANION_TX -> companionIn.feed(value)?.let { listener.onSnapshot(String(it, Charsets.UTF_8)) }
+            COMPANION_TX -> { phoneAlive(); companionIn.feed(value)?.let { listener.onSnapshot(String(it, Charsets.UTF_8)) } }
         }
     }
 
@@ -664,6 +744,10 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         private const val WAITING_LIMIT_MS = 120_000L
         private const val SETUP_LIMIT_MS = 90_000L
         private const val OP_TIMEOUT_MS = 5_000L
+        private const val REPLY_LIMIT_MS = 6_000L
+        private const val HEAL_RETRY_MS = 10 * 60_000L
+        private const val HELD_VOICE_MS = 20_000L
+        private const val SCREEN_PROBE_GAP_MS = 5 * 60_000L
         private const val SYNC_INTERVAL_MS = 30 * 60_000L
         private const val COMPANION_CHUNK = 20
         private val VOICE_MAGIC = "W7V1".toByteArray()

@@ -82,6 +82,10 @@ class VoiceNavActivity : Activity() {
             return
         }
         current = this
+        // 先確認 iPhone 端還在聽，錄音期間若發現訂閱失效會自動修復
+        BridgeService.instance?.link?.probe(10_000)
+        // 測試用：當作 iPhone 沒回應，走一次自動修復
+        if (intent.getBooleanExtra("heal", false)) { BridgeService.instance?.link?.debugHeal(); finish(); return }
         // 檢查版面用：直接顯示確認畫面，不錄音
         intent.getStringExtra("demo")?.let { onHeard(it, ""); return }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
