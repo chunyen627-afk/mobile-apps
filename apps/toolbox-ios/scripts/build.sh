@@ -209,7 +209,7 @@ PHASE=test
   MINER_RESULT=$(bundle_result MinerStatusCoreTests "$EXPECTED_MINER_TESTS")
   DESK_RESULT=$(bundle_result DeskRemoteCoreTests "$EXPECTED_DESK_TESTS")
   THERMO_RESULT=$(bundle_result ThermoCoreTests "$EXPECTED_THERMO_TESTS")
-  WATCH_RESULT=$(bundle_result WatchLinkCoreTests 32)
+  WATCH_RESULT=$(bundle_result WatchLinkCoreTests 34)
   TOOLBOX_UI_RESULT=$(bundle_result ToolboxUITests "$EXPECTED_TOOLBOX_UI_TESTS")
   ALBUM_UI_RESULT=$(bundle_result LightboxUITests "$EXPECTED_ALBUM_UI_TESTS")
   DESK_UI_RESULT=$(bundle_result DeskRemoteUITests "$EXPECTED_DESK_UI_TESTS")
@@ -308,6 +308,12 @@ PHASE=package
 rm -rf build/package
 mkdir -p build/package/Payload
 ditto "$APP" build/package/Payload/Lightbox.app
+# Embed the capability in the Mach-O for the personal-account re-signer.
+binary=build/package/Payload/Lightbox.app/Lightbox
+/usr/bin/codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "../watch-link-ios/WatchLink.entitlements" "$binary"
+/usr/bin/codesign -d --entitlements - "$binary" > build/packaged-entitlements.plist
+/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.healthkit' build/packaged-entitlements.plist | grep -Fx true
+test ! -e build/package/Payload/Lightbox.app/embedded.mobileprovision
 (cd build/package && /usr/bin/zip -qr ../Toolbox-unsigned.ipa Payload)
 unzip -t build/Toolbox-unsigned.ipa > /dev/null
 (cd build && shasum -a 256 Toolbox-unsigned.ipa | tee Toolbox-unsigned.ipa.sha256)

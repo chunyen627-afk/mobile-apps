@@ -3,9 +3,11 @@ import Foundation
 public struct HealthBatch: Decodable, Equatable {
     let hr: [[Int]]
     let sl: [[Int]]
+    var activity: [ActivityReading]? = nil
 
     var valid: Bool {
-        hr.count <= 60 && sl.count <= 60 && !(hr.isEmpty && sl.isEmpty)
+        hr.count <= 60 && sl.count <= 60 && !(hr.isEmpty && sl.isEmpty && (activity ?? []).isEmpty)
+            && (activity ?? []).count <= 16 && (activity ?? []).allSatisfy { $0.valid }
             && hr.allSatisfy { row in
                 row.count == 5 && (1...420_759_360).contains(row[0])
                     && (25...240).contains(row[2]) && (row[2]...240).contains(row[1])
@@ -17,6 +19,11 @@ public struct HealthBatch: Decodable, Equatable {
     public var acknowledgement: Data {
         let heart = hr.map { $0[0] }.max() ?? -1
         let sleep = sl.map { $0[0] }.max() ?? -1
+        if let activity, !activity.isEmpty {
+            let ids = activity.map { $0.revision.uuidString.lowercased() }
+            let ack: [String: Any] = ["t": "health_ack", "hr": heart, "sl": sleep, "activity_ack": ids]
+            return (try? JSONSerialization.data(withJSONObject: ack)) ?? Data()
+        }
         return Data("{\"t\":\"health_ack\",\"hr\":\(heart),\"sl\":\(sleep)}".utf8)
     }
 }
@@ -27,6 +34,10 @@ public struct HeartBucket: Codable, Equatable {
 
 public struct HealthDay: Identifiable {
     public var id: Date { date }
+    public internal(set) var totals: [String: Double] = [:]
+    public internal(set) var lastTotalsUpdate: [String: Date] = [:]
+    public internal(set) var totalsStart: [String: Date] = [:]
+    public internal(set) var workouts: [WatchWorkout] = []
     public let date: Date
     public fileprivate(set) var low: Int?
     public fileprivate(set) var high: Int?
@@ -42,11 +53,18 @@ public struct HealthDay: Identifiable {
 public struct HealthHistory: Codable {
     private var heart: [Int: HeartBucket] = [:]
     private var states: [Int: Int] = [:]
+    var activityReadings: [String: ActivityReading]?
 
     public init() {}
 
     public mutating func merge(_ batch: HealthBatch, now: Date) {
         let cutoff = Int(now.timeIntervalSince1970) - 90 * 86_400
+        var readings = activityReadings ?? [:]
+        for item in batch.activity ?? [] where item.time / 1000 >= Int64(cutoff) {
+            if let stored = readings[item.key], stored.time > item.time { continue }
+            readings[item.key] = item
+        }
+        activityReadings = readings.filter { $0.value.time / 1000 >= Int64(cutoff) }
         for row in batch.hr where row[0] * 600 >= cutoff {
             heart[row[0]] = HeartBucket(mean: row[1], low: row[2], high: row[3], count: row[4])
         }
@@ -101,6 +119,7 @@ public struct HealthHistory: Codable {
                 result[day] = item
             }
         }
+        addActivity(to: &result, now: now, calendar: calendar)
         return dates.compactMap { result[$0] }
     }
 }

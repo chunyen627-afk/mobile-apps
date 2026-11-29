@@ -2,6 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>NSPhotoLibraryAddUsageDescription</key><string>將你從手錶拍攝的照片儲存到 iPhone 相簿。</string>
+<key>NSHealthUpdateUsageDescription</key><string>在你選擇同步時，把手錶當日步數、樓層與已結束的運動寫入 Apple 健康。</string>
 <key>CFBundleDisplayName</key><string>Toolbox</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hant</string>
 <key>CFBundleLocalizations</key><array><string>zh-Hant</string></array>

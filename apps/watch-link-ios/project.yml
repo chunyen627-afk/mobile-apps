@@ -32,6 +32,7 @@ targets:
       - package: GoogleMaps
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: WatchLink.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: org.personal.watchlink.app
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: iOSApp/Info.plist
