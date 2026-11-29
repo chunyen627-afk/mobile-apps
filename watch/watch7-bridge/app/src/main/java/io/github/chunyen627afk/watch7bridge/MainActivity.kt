@@ -58,6 +58,20 @@ class MainActivity : Activity() {
             ).show()
         }
         button(col, "手錶導航") { startActivity(Intent(this, NavActivity::class.java)) }
+        button(col, "心跳與睡眠紀錄") {
+            when {
+                !HealthMonitor.hasPermission(this) -> requestPermissions(arrayOf(HealthMonitor.HEART_PERMISSION), 4)
+                !HealthMonitor.hasBackgroundPermission(this) -> requestPermissions(arrayOf(HealthMonitor.BACKGROUND_PERMISSION), 5)
+                else -> {
+                    HealthMonitor.register(this)
+                    android.widget.Toast.makeText(
+                        this,
+                        if (HealthMonitor.lastBpm > 0) "紀錄中，最近心跳 ${HealthMonitor.lastBpm}" else "紀錄中，資料會在同步時傳到 iPhone",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
         button(col, "相機快門與播放鍵") { startActivity(Intent(this, CameraActivity::class.java)) }
         button(col, "匯入 iPhone 聯絡人") { importContacts() }
         button(col, "通知開關") { startActivity(Intent(this, AppsActivity::class.java)) }
@@ -114,6 +128,11 @@ class MainActivity : Activity() {
         if (BridgeService.hasPermissions(this)) BridgeService.start(this)
         svc()?.steps?.start()
         if (requestCode == 3 && ContactsWriter.hasPermission(this)) importContacts()
+        if (requestCode == 4 && HealthMonitor.hasPermission(this)) {
+            HealthMonitor.register(this)
+            // 背景讀取要另外問一次，系統不允許兩個一起問
+            if (!HealthMonitor.hasBackgroundPermission(this)) requestPermissions(arrayOf(HealthMonitor.BACKGROUND_PERMISSION), 5)
+        }
         refresh()
     }
 

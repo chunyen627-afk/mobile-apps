@@ -178,4 +178,27 @@ class AncsTest {
         assertEquals("8.5 公里 · 新竹市東區光復路二段321號", io.github.chunyen627afk.watch7bridge.PlaceList.subtitle(place.copy(detail = "300台灣新竹市東區光復路二段321號", meters = 8540)))
         assertEquals("420 公尺", io.github.chunyen627afk.watch7bridge.PlaceList.subtitle(place.copy(detail = "", meters = 420)))
     }
+
+    @Test
+    fun healthBuffer() {
+        val b = io.github.chunyen627afk.watch7bridge.HealthBuffer()
+        val t0 = 1_800_000_000_000L - 1_800_000_000_000L % 600_000L
+        b.addHeartRate(t0 + 1_000, 60)
+        b.addHeartRate(t0 + 2_000, 70)
+        b.addHeartRate(t0 + 3_000, 300) // 不合理的讀數不要
+        b.addHeartRate(t0 + 600_000, 80) // 下一格
+        b.addState(t0, 1)
+        b.addState(t0 + 5_000, 1) // 狀態沒變，不重複記
+        b.addState(t0 + 60_000, 0)
+        val k = t0 / 600_000L
+        // 還在累積中的那一格不送
+        assertEquals("{\"t\":\"health\",\"hr\":[[$k,65,60,70,2]],\"sl\":[[${t0 / 1000},1],[${t0 / 1000 + 60},0]]}",
+            b.nextMessage(t0 + 600_000 + 5_000))
+        val again = io.github.chunyen627afk.watch7bridge.HealthBuffer.parse(b.serialize())
+        assertEquals(b.nextMessage(t0 + 1_300_000), again.nextMessage(t0 + 1_300_000))
+        // 確認後刪除；下一格還沒結束所以沒有下一批
+        assertFalse(b.acknowledge(k, t0 / 1000 + 60, t0 + 600_000 + 5_000))
+        assertNull(b.nextMessage(t0 + 600_000 + 5_000))
+        assertEquals("{\"t\":\"health\",\"hr\":[[${k + 1},80,80,80,1]],\"sl\":[]}", b.nextMessage(t0 + 1_300_000))
+    }
 }

@@ -237,10 +237,22 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         return true
     }
 
+    /** 送一則比較大的訊息：依連線實際的封包大小切，不用 20 位元組慢慢送。 */
+    fun sendLarge(json: String): Boolean {
+        val rx = companionRx ?: return false
+        if (mtu <= 23) ops.add(Op.Mtu)
+        enqueue(Op.Voice(rx, json.toByteArray()))
+        return true
+    }
+
+    /** 每次同步時順便交給 iPhone 的資料（心跳與睡眠）；沒有就回傳 null。 */
+    var extraProvider: (() -> String?)? = null
+
     /** 向 iPhone 端 App 要一次最新資料。App 沒在執行時不做事。 */
     fun requestSync() {
         val rx = companionRx ?: return
         statusProvider?.invoke()?.let { sendToPhone(it) }
+        extraProvider?.invoke()?.let { sendLarge(it) }
         for (chunk in Framing.split(SYNC_REQUEST, COMPANION_CHUNK)) enqueue(Op.Write(rx, chunk))
         val now = SystemClock.elapsedRealtime()
         lastProbeAt = now
@@ -716,7 +728,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
                 }
                 is Op.Voice -> {
                     val size = (mtu - 3).coerceIn(COMPANION_CHUNK, 244)
-                    Log.i(TAG, "voice ${op.value.size} bytes, chunk $size")
+                    Log.i(TAG, "large ${op.value.size} bytes, chunk $size")
                     val chunks = Framing.split(op.value, size).map { Op.Write(op.ch, it) }
                     val rest = ArrayList(ops)
                     ops.clear()
