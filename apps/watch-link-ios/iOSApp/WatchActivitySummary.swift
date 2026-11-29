@@ -15,6 +15,11 @@ struct WatchActivitySummary: View {
                 if let gain = day.totals["elevation"] { Text("累計爬升　\(gain.formatted(.number.precision(.fractionLength(0...1)))) 公尺") }
             }
         }
+        if !day.workouts.isEmpty {
+            let seconds = day.workouts.reduce(0.0) { $0 + ($1.end?.timeIntervalSince($1.start) ?? 0) }
+            Text("當日手錶運動　\(day.workouts.count) 次，已結束場次合計 \(Int(seconds / 60)) 分鐘")
+                .font(.subheadline.bold())
+        }
         ForEach(day.workouts) { session in
             VStack(alignment: .leading, spacing: 4) {
                 Text(workoutName(session.type)).font(.subheadline.bold())

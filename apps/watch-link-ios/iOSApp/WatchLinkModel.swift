@@ -63,6 +63,7 @@ final class WatchLinkModel: ObservableObject {
     @Published private(set) var healthError: String?
     private let healthFile = WatchHealthFile(file: URL.applicationSupportDirectory
         .appendingPathComponent("WatchHealth/history.json"))
+    let routeLibrary = WorkoutRouteLibrary()
     let isDemo: Bool
 
     init() {
@@ -115,6 +116,8 @@ final class WatchLinkModel: ObservableObject {
     private func handle(_ message: WatchMessage) {
         switch message {
         case .camera: break // Camera messages are routed with their requesting Bluetooth central.
+        case .route(let page):
+            Task { await routeLibrary.receive(page, link: service) }
         case .health(let batch):
             Task {
                 do {

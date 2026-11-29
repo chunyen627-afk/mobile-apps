@@ -15,6 +15,12 @@ struct WatchLinkContentView: View {
                 VStack(spacing: 16) {
                     deviceCard
                     activityCard
+                    NavigationLink {
+                        WorkoutRouteView(library: model.routeLibrary)
+                    } label: {
+                        Label("運動軌跡", systemImage: "map")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }.card()
                     actionTiles
                     Button("設定手錶相機通知") { Task { await WatchCamera.shared.setupNotifications() } }
                     if !camera.setupText.isEmpty { Text(camera.setupText).font(.footnote) }
@@ -23,7 +29,7 @@ struct WatchLinkContentView: View {
                     }
                     weatherCard
                     calendarCard
-                    WatchHealthCard(model: model).card()
+                    WatchHealthCard(model: model, routes: model.routeLibrary).card()
                     Text("工具箱要留在背景，手錶才要得到資料；請不要從多工畫面把它滑掉。資料只經由藍牙送到已配對的手錶，天氣來自 Open-Meteo。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

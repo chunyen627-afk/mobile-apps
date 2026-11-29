@@ -27,7 +27,8 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: toolbox-ios-${{ github.ref }}
+  # Preserve every explicitly requested installation artifact when features arrive mid-build.
+  group: toolbox-ios-${{ contains(github.event.head_commit.message, '[ipa-artifact]') && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
   build:

@@ -4,12 +4,14 @@ import WatchLinkCore
 
 struct WatchHealthCard: View {
     @ObservedObject var model: WatchLinkModel
+    @ObservedObject var routes: WorkoutRouteLibrary
     @StateObject private var exporter = WatchHealthExport()
     @State private var selected: Date?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 600)) { timeline in
             let days = model.health.recent(now: timeline.date, calendar: .current)
+                .map { $0.including(routes: routes.history, calendar: .current) }
             let current = days.first { $0.date == selected } ?? days.last
             VStack(alignment: .leading, spacing: 12) {
                 Text("健康與活動").font(.headline)
@@ -22,7 +24,25 @@ struct WatchHealthCard: View {
                             Text(day.date.formatted(.dateTime.month().day())).tag(day.date)
                         }
                     }
+                    let week = days.flatMap(\.workouts)
+                    let minutes = week.reduce(0.0) { $0 + ($1.end?.timeIntervalSince($1.start) ?? 0) } / 60
+                    if !week.isEmpty {
+                        Text("近七日手錶運動　\(week.count) 次，已結束場次合計 \(Int(minutes)) 分鐘")
+                            .font(.subheadline.bold())
+                    }
+                    let dayRoutes = routes.history.filter { Calendar.current.isDate($0.start, inSameDayAs: current.date) }
                     WatchActivitySummary(day: current)
+                    if !dayRoutes.isEmpty {
+                        let km = dayRoutes.reduce(0.0) { $0 + $1.distance } / 1000
+                        Text("當日運動 GPS 距離　\(km.formatted(.number.precision(.fractionLength(2)))) 公里")
+                        ForEach(dayRoutes) { route in
+                            NavigationLink {
+                                StoredWorkoutView(route: route, archive: routes.archive)
+                            } label: {
+                                Label("\(route.activity)　\(route.start.formatted(date: .omitted, time: .shortened)) 軌跡", systemImage: "map")
+                            }
+                        }
+                    }
                     if current.totals["steps"] != nil || current.totals["floors"] != nil || current.workouts.contains(where: { $0.end != nil }) {
                         Button("將這天的步數、樓層與運動寫入 Apple 健康") {
                             Task { await exporter.write(current) }

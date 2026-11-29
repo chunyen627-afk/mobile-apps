@@ -33,7 +33,7 @@ final class WatchHealthExport: ObservableObject {
                 hasPermission = true
                 for entry in day.workouts {
                     guard let end = entry.end, end > entry.start else { continue }
-                    let kinds: [String: HKWorkoutActivityType] = ["walking": .walking, "running": .running, "biking": .cycling,
+                    let kinds: [String: HKWorkoutActivityType] = ["步行": .walking, "跑步": .running, "騎自行車": .cycling, "健行": .hiking, "walking": .walking, "running": .running, "biking": .cycling,
                         "cycling": .cycling, "hiking": .hiking, "swimming_pool": .swimming, "swimming_open_water": .swimming]
                     let type = entry.type.flatMap { kinds[$0.lowercased()] } ?? .other
                     items.append(HKWorkout(activityType: type, start: entry.start, end: end,

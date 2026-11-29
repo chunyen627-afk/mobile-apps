@@ -19,6 +19,7 @@ public struct WatchStatus: Codable, Equatable {
 public enum WatchMessage: Equatable {
     case sync
     case camera(operation: String, session: UUID, shot: UUID?)
+    case route(WatchRoutePage)
     case health(HealthBatch)
     case status(WatchStatus)
     case findPhone
@@ -39,6 +40,9 @@ public enum WatchMessage: Equatable {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let type = object["t"] as? String else { return nil }
         switch type {
+        case "workout_route":
+            guard let page = try? JSONDecoder().decode(WatchRoutePage.self, from: data), page.valid else { return nil }
+            return .route(page)
         case "health":
             guard let batch = try? JSONDecoder().decode(HealthBatch.self, from: data), batch.valid else { return nil }
             return .health(batch)
