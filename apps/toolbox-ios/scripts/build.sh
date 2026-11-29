@@ -311,8 +311,7 @@ ditto "$APP" build/package/Payload/Lightbox.app
 # Embed the capability in the Mach-O for the personal-account re-signer.
 binary=build/package/Payload/Lightbox.app/Lightbox
 /usr/bin/codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "../watch-link-ios/WatchLink.entitlements" "$binary"
-/usr/bin/codesign -d --entitlements - "$binary" > build/packaged-entitlements.plist
-/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.healthkit' build/packaged-entitlements.plist | grep -Fx true
+python3 ../watch-link-ios/scripts/check-health-entitlement.py "$binary"
 test ! -e build/package/Payload/Lightbox.app/embedded.mobileprovision
 (cd build/package && /usr/bin/zip -qr ../Toolbox-unsigned.ipa Payload)
 unzip -t build/Toolbox-unsigned.ipa > /dev/null
