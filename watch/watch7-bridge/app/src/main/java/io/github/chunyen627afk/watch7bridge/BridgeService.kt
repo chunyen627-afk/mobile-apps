@@ -134,6 +134,8 @@ class BridgeService : Service(), LinkListener {
     }
 
     override fun onNotification(event: AncsEvent, attrs: AncsAttributes) {
+        if (PhoneCameraActivity.isVisible && attrs.title == "開啟手錶相機" &&
+            (attrs.appId.startsWith("org.personal.lightbox.album") || attrs.appId.startsWith("org.personal.watchlink.app"))) return
         val isCall = event.category == Ancs.CATEGORY_INCOMING_CALL
         // 連線時 iPhone 會把通知中心裡的舊通知全部重送一次；那些不顯示，只顯示連線後新來的
         rules.remember(attrs.appId)
@@ -220,6 +222,7 @@ class BridgeService : Service(), LinkListener {
         runCatching {
             val o = org.json.JSONObject(json)
             if (o.optString("t") == "navigation") { tripDisplay.receive(o); return }
+            if (o.optString("t") == "camera") { PhoneCameraActivity.deliver(o); return }
             if (o.optString("t") == "health_ack") {
                 // iPhone 已存好：刪掉手錶上的這一批，還有就接著送
                 if (HealthMonitor.acknowledge(this, o.optLong("hr", -1), o.optLong("sl", -1))) {

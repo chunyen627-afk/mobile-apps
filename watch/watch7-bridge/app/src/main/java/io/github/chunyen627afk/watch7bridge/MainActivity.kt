@@ -72,6 +72,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        button(col, "手機相機（取景與拍照）") { startActivity(Intent(this, PhoneCameraActivity::class.java)) }
         button(col, "相機快門與播放鍵") { startActivity(Intent(this, CameraActivity::class.java)) }
         button(col, "匯入 iPhone 聯絡人") { importContacts() }
         button(col, "通知開關") { startActivity(Intent(this, AppsActivity::class.java)) }
