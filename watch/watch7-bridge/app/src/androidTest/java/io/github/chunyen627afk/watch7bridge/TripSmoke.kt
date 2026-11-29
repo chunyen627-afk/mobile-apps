@@ -14,14 +14,28 @@ import java.util.UUID
 
 /** 測試 APK 才有此入口，傳送模擬的 iPhone 訊息給正式的解碼與畫面處理。 */
 class TripSmoke : Instrumentation() {
+    private var checkWorkout = false
     private var checkLine = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        checkWorkout = arguments?.getString("scenario") == "workout"
         checkLine = arguments?.getString("scenario") == "line"
         start()
     }
 
     override fun onStart() {
+        if (checkWorkout) {
+            val results = Bundle()
+            try {
+                checkWorkoutTransfer()
+                results.putString("result", "PASS: 33 GPS fixes, 2 pages, offline retention, stale ACK rejected, final ACK cleanup")
+                finish(Activity.RESULT_OK, results)
+            } catch (error: Throwable) {
+                results.putString("error", error.stackTraceToString())
+                finish(Activity.RESULT_CANCELED, results)
+            }
+            return
+        }
         if (checkLine) {
             val results = Bundle()
             try {

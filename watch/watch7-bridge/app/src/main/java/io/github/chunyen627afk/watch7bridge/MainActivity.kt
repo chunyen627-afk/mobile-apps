@@ -66,6 +66,7 @@ class MainActivity : Activity() {
                 android.widget.Toast.LENGTH_SHORT,
             ).show()
         }
+        button(col, "運動 GPS") { startActivity(Intent(this, WorkoutGpsActivity::class.java)) }
         button(col, "手錶導航") { startActivity(Intent(this, NavActivity::class.java)) }
         button(col, "心跳與睡眠紀錄") {
             when {

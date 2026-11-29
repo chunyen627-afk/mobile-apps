@@ -13,8 +13,8 @@ android {
         testInstrumentationRunner = "io.github.chunyen627afk.watch7bridge.TripSmoke"
         minSdk = 33
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.6.1"
+        versionCode = 14
+        versionName = "0.7.0"
     }
 
     buildTypes {

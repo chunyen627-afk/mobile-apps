@@ -81,6 +81,7 @@ class BridgeService : Service(), LinkListener {
         findAlert = FindAlert(this)
         link = LinkManager(this, this)
         link.statusProvider = { watchStatusJson() }
+        link.workoutProvider = { WorkoutRoutes.get(this).page()?.toString() }
         link.extraProvider = { HealthMonitor.nextMessage(this) }
         HealthMonitor.register(this)
         media = MediaBridge(this) { link.mediaCommand(it) }
@@ -285,6 +286,11 @@ class BridgeService : Service(), LinkListener {
             val o = org.json.JSONObject(json)
             if (o.optString("t") == "navigation") { tripDisplay.receive(o); return }
             if (o.optString("t") == "camera") { PhoneCameraActivity.deliver(o); return }
+            if (o.optString("t") == "workout_route_ack") {
+                val routes = WorkoutRoutes.get(this)
+                if (routes.acknowledge(o)) routes.page()?.let { link.sendLarge(it.toString()) }
+                return
+            }
             if (o.optString("t") == "health_ack") {
                 // iPhone 已存好：刪掉手錶上的這一批，還有就接著送
                 if (HealthMonitor.acknowledge(this, o.optLong("hr", -1), o.optLong("sl", -1), o.optJSONArray("activity_ack"))) {

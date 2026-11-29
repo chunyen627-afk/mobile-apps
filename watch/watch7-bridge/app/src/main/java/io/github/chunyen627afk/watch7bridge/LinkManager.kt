@@ -246,6 +246,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     }
 
     /** 每次同步時順便交給 iPhone 的資料（心跳與睡眠）；沒有就回傳 null。 */
+    var workoutProvider: (() -> String?)? = null
     var extraProvider: (() -> String?)? = null
 
     /** 向 iPhone 端 App 要一次最新資料。App 沒在執行時不做事。 */
@@ -254,6 +255,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         statusProvider?.invoke()?.let { sendToPhone(it) }
         extraProvider?.invoke()?.let { sendLarge(it) }
         for (chunk in Framing.split(SYNC_REQUEST, COMPANION_CHUNK)) enqueue(Op.Write(rx, chunk))
+        workoutProvider?.invoke()?.let { sendLarge(it) }
         val now = SystemClock.elapsedRealtime()
         lastProbeAt = now
         if (healStage > 2 && now > nextHealAt) healStage = 0
