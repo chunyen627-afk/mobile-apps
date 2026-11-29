@@ -112,7 +112,9 @@ class BridgeService : Service(), LinkListener {
     // ---------------------------------------------------------------- LinkListener
 
     override fun onState(state: LinkState, detail: String) {
+        val changed = stateText != detail
         stateText = detail
+        if (changed) refreshLinkSurfaces(this)
         nm.notify(ID_LINK, linkNotification(detail))
         onChanged?.invoke()
     }
@@ -122,7 +124,7 @@ class BridgeService : Service(), LinkListener {
         // 斷線後 iPhone 會在重連時重送仍存在的通知，舊的先清掉
         nm.activeNotifications.filter { it.tag == TAG_ANCS }.forEach { nm.cancel(TAG_ANCS, it.id) }
         notifyLineView()
-        battery = -1
+        onBattery(-1)
         companionAvailable = false
         trackTitle = ""
         trackArtist = ""
@@ -247,7 +249,9 @@ class BridgeService : Service(), LinkListener {
     }
 
     override fun onBattery(percent: Int) {
+        if (battery == percent) return
         battery = percent
+        refreshLinkSurfaces(this)
         onChanged?.invoke()
     }
 
@@ -283,7 +287,7 @@ class BridgeService : Service(), LinkListener {
             if (o.optString("t") == "camera") { PhoneCameraActivity.deliver(o); return }
             if (o.optString("t") == "health_ack") {
                 // iPhone 已存好：刪掉手錶上的這一批，還有就接著送
-                if (HealthMonitor.acknowledge(this, o.optLong("hr", -1), o.optLong("sl", -1))) {
+                if (HealthMonitor.acknowledge(this, o.optLong("hr", -1), o.optLong("sl", -1), o.optJSONArray("activity_ack"))) {
                     HealthMonitor.nextMessage(this)?.let { link.sendLarge(it) }
                 }
                 return

@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var media: TextView
     private lateinit var companion: TextView
+    private lateinit var repair: Button
     private var askedSteps = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,6 +32,14 @@ class MainActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         status = text(col, 16f)
+        repair = button(col, "修復 iPhone 配對") {
+            android.app.AlertDialog.Builder(this).setTitle("重新建立配對")
+                .setMessage("請先在 iPhone 藍牙設定中忽略舊手錶。準備好後按「開始配對」，再到 iPhone 藍牙清單點選手錶，並開啟分享系統通知。")
+                .setNegativeButton("取消", null).setPositiveButton("開始配對") { _, _ ->
+                    svc()?.link?.let { if (it.state == LinkState.BOND_LOST) { it.forget(); it.startPairing() } }
+                }.show()
+        }
+        repair.visibility = android.view.View.GONE
         info = text(col, 13f)
         media = text(col, 13f)
         companion = text(col, 13f)
@@ -129,6 +138,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (BridgeService.hasPermissions(this)) BridgeService.start(this)
         svc()?.steps?.start()
+        if (requestCode in setOf(2, 4, 5)) HealthMonitor.register(this)
         if (requestCode == 3 && ContactsWriter.hasPermission(this)) importContacts()
         if (requestCode == 4 && HealthMonitor.hasPermission(this)) {
             HealthMonitor.register(this)
@@ -158,6 +168,7 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val s = svc()
+        repair.visibility = if (s?.link?.state == LinkState.BOND_LOST) android.view.View.VISIBLE else android.view.View.GONE
         if (s == null) {
             status.text = if (BridgeService.hasPermissions(this)) "啟動中" else "需要藍牙與通知權限"
             info.text = ""

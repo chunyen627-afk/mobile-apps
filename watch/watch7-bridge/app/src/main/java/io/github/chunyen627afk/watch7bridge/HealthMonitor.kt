@@ -13,6 +13,9 @@ import androidx.health.services.client.data.PassiveListenerConfig
 import androidx.health.services.client.data.UserActivityInfo
 import androidx.health.services.client.data.UserActivityState
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.ZoneId
 import java.time.Instant
 
 /**
@@ -25,7 +28,13 @@ object HealthMonitor {
     const val BACKGROUND_PERMISSION = "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
 
     private var buffer: HealthBuffer? = null
-    private var registered = false
+    private var registeredPermissions = -1
+    private var registering = false
+    private var activitySamples: ActivitySamples? = null
+
+    @Synchronized
+    internal fun activity(ctx: Context): ActivitySamples = activitySamples ?: ActivitySamples(ctx.applicationContext)
+        .also { activitySamples = it }
 
     /** 最近一次心跳（每分鐘跳動次數）與時間；還沒有時為 0。 */
     var lastBpm = 0
@@ -40,27 +49,43 @@ object HealthMonitor {
 
     /** 有權限就登記；重複呼叫沒有副作用。重開機後登記會消失，由服務啟動時再登記一次。 */
     fun register(ctx: Context) {
-        if (registered || !hasPermission(ctx)) return
         val app = ctx.applicationContext
-        val config = PassiveListenerConfig.builder()
-            .setDataTypes(setOf(DataType.HEART_RATE_BPM))
-            .setShouldUserActivityInfoBeRequested(true)
-            .build()
-        try {
-            val future = HealthServices.getClient(app).passiveMonitoringClient
-                .setPassiveListenerServiceAsync(HealthPassiveService::class.java, config)
-            future.addListener({
-                try {
-                    future.get()
-                    registered = true
-                    Log.i(TAG, "health: passive listener registered")
-                } catch (e: Exception) {
-                    Log.w(TAG, "health: register failed ${e.message}")
-                }
-            }, app.mainExecutor)
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "health: register failed ${e.message}")
-        }
+        val motion = app.checkSelfPermission(android.Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+        val heart = hasPermission(app) && hasBackgroundPermission(app)
+        val permissions = (if (motion) 1 else 0) + (if (heart) 2 else 0)
+        if (permissions == 0 || registering || registeredPermissions == permissions) return
+        registering = true
+        val client = HealthServices.getClient(app).passiveMonitoringClient
+        val capabilities = client.getCapabilitiesAsync()
+        capabilities.addListener({
+            try {
+                val caps = capabilities.get()
+                val wanted = mutableSetOf<DataType<*, *>>()
+                if (heart) wanted.add(DataType.HEART_RATE_BPM)
+                if (motion) wanted.addAll(listOf(DataType.STEPS_DAILY, DataType.DISTANCE_DAILY,
+                    DataType.CALORIES_DAILY, DataType.FLOORS_DAILY, DataType.ELEVATION_GAIN_DAILY))
+                val supported = wanted.intersect(caps.supportedDataTypesPassiveMonitoring)
+                val states = motion && caps.supportedUserActivityStates.isNotEmpty()
+                if (supported.isEmpty() && !states) { registering = false; return@addListener }
+                val config = PassiveListenerConfig.builder().setDataTypes(supported)
+                    .setShouldUserActivityInfoBeRequested(states).build()
+                val future = client.setPassiveListenerServiceAsync(HealthPassiveService::class.java, config)
+                future.addListener({
+                    registering = false
+                    try {
+                        future.get()
+                        registeredPermissions = permissions
+                        Log.i(TAG, "health: passive types=" + supported.joinToString { it.name } + " states=$states")
+                        register(app)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "health: registration failed", e)
+                    }
+                }, app.mainExecutor)
+            } catch (e: Exception) {
+                registering = false
+                Log.w(TAG, "health: capabilities unavailable", e)
+            }
+        }, app.mainExecutor)
     }
 
     @Synchronized
@@ -89,7 +114,7 @@ object HealthMonitor {
             if (time >= lastAtMs) { lastAtMs = time; lastBpm = bpm }
         }
         save(ctx)
-        Log.i(TAG, "health: ${samples.size} heart samples, last ${samples.last().second}")
+        Log.i(TAG, "health: ${samples.size} heart samples")
     }
 
     @Synchronized
@@ -101,14 +126,21 @@ object HealthMonitor {
 
     /** 要交給 iPhone 的下一批；沒有就回傳 null。 */
     @Synchronized
-    fun nextMessage(ctx: Context): String? = buffer(ctx).nextMessage(System.currentTimeMillis())
+    fun nextMessage(ctx: Context): String? {
+        val old = buffer(ctx).nextMessage(System.currentTimeMillis())
+        val extra = activity(ctx).batch()
+        if (extra.length() == 0) return old
+        val message = old?.let(::JSONObject) ?: JSONObject().put("t", "health").put("hr", JSONArray()).put("sl", JSONArray())
+        return message.put("activity", extra).toString()
+    }
 
     /** iPhone 確認存好了。回傳是否還有下一批。 */
     @Synchronized
-    fun acknowledge(ctx: Context, hrTo: Long, slTo: Long): Boolean {
+    fun acknowledge(ctx: Context, hrTo: Long, slTo: Long, revisions: JSONArray?): Boolean {
         val more = buffer(ctx).acknowledge(hrTo, slTo, System.currentTimeMillis())
         save(ctx)
-        return more
+        activity(ctx).acknowledge(revisions)
+        return more || (revisions != null && activity(ctx).batch().length() > 0)
     }
 }
 
@@ -127,6 +159,21 @@ class HealthPassiveService : PassiveListenerService() {
             if (bpm <= 0) null else point.getTimeInstant(boot).toEpochMilli() to bpm
         }
         HealthMonitor.onHeartRates(applicationContext, samples)
+        val totals = HealthMonitor.activity(applicationContext)
+        fun <T : Number> collect(kind: String, type: androidx.health.services.client.data.DeltaDataType<T, androidx.health.services.client.data.IntervalDataPoint<T>>) {
+            for (point in dataPoints.getData(type)) {
+                val start = point.getStartInstant(boot)
+                val end = point.getEndInstant(boot)
+                val day = (if (end > start) end.minusMillis(1) else end).atZone(ZoneId.systemDefault())
+                    .toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                totals.record(kind, day, end.toEpochMilli(), point.value.toDouble())
+            }
+        }
+        collect("steps", DataType.STEPS_DAILY)
+        collect("meters", DataType.DISTANCE_DAILY)
+        collect("kcal", DataType.CALORIES_DAILY)
+        collect("floors", DataType.FLOORS_DAILY)
+        collect("elevation", DataType.ELEVATION_GAIN_DAILY)
     }
 
     override fun onUserActivityInfoReceived(info: UserActivityInfo) {
@@ -136,6 +183,9 @@ class HealthPassiveService : PassiveListenerService() {
             UserActivityState.USER_ACTIVITY_EXERCISE -> 2
             else -> return
         }
-        HealthMonitor.onState(applicationContext, info.stateChangeTime.toEpochMilli(), state)
+        val at = info.stateChangeTime.toEpochMilli()
+        HealthMonitor.onState(applicationContext, at, state)
+        HealthMonitor.activity(applicationContext).record("workout", at, at, if (state == 2) 1.0 else 0.0,
+            if (state == 2) info.exerciseInfo?.exerciseType?.name else null)
     }
 }

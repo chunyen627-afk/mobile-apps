@@ -13,8 +13,8 @@ android {
         testInstrumentationRunner = "io.github.chunyen627afk.watch7bridge.TripSmoke"
         minSdk = 33
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.5.4"
+        versionCode = 13
+        versionName = "0.6.1"
     }
 
     buildTypes {
@@ -32,6 +32,9 @@ android {
 }
 
 dependencies {
+    implementation("androidx.wear.tiles:tiles:1.4.1")
+    implementation("androidx.wear.protolayout:protolayout:1.2.1")
+    implementation("androidx.wear.watchface:watchface-complications-data-source:1.2.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.health:health-services-client:1.1.0")
     implementation("com.google.guava:guava:33.3.1-android")

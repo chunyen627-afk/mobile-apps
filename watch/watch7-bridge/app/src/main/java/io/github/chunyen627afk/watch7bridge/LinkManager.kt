@@ -34,7 +34,7 @@ import io.github.chunyen627afk.watch7bridge.ancs.Reassembler
 import java.util.ArrayDeque
 import java.util.UUID
 
-enum class LinkState { IDLE, PAIRING, CONNECTING, BONDING, DISCOVERING, READY, WAITING }
+enum class LinkState { IDLE, BOND_LOST, PAIRING, CONNECTING, BONDING, DISCOVERING, READY, WAITING }
 
 interface LinkListener {
     fun onState(state: LinkState, detail: String)
@@ -369,7 +369,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         }
         val device = runCatching { a.getRemoteDevice(address) }.getOrNull() ?: return
         if (device.bondState != BluetoothDevice.BOND_BONDED) {
-            setState(LinkState.IDLE, "綁定已失效，請重新配對")
+            setState(LinkState.BOND_LOST, "綁定已失效，請重新配對")
             return
         }
         closeGatt()
