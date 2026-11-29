@@ -114,6 +114,7 @@ final class WatchLinkModel: ObservableObject {
 
     private func handle(_ message: WatchMessage) {
         switch message {
+        case .camera: break // Camera messages are routed with their requesting Bluetooth central.
         case .health(let batch):
             Task {
                 do {

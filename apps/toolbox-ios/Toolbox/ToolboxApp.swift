@@ -7,11 +7,13 @@ import SwiftUI
 /// copied here.
 @main
 struct ToolboxApp: App {
+    @UIApplicationDelegateAdaptor(WatchCameraNotifications.self) private var cameraNotifications
     @StateObject private var watch = ToolboxWatchSession()
 
     var body: some Scene {
         WindowGroup {
             ToolboxRoot(watch: watch)
+                .modifier(WatchCameraPresentation())
                 .albumDiagnosticsLifecycle()
         }
     }

@@ -22,7 +22,9 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     private var manager: CBPeripheralManager?
     private var tx: CBMutableCharacteristic?
-    private var reassembler = Reassembler()
+    private var incoming: [UUID: Reassembler] = [:]
+    private var cameraOutput: (peer: CBCentral, chunks: ArraySlice<Data>)?
+    private var peers: [UUID: CBCentral] = [:]
     private var pending: [Data] = []
     private var chunkSize = 20
     private var latestTrip: Data?
@@ -100,6 +102,9 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
             return
         }
         pending.removeAll()
+        peers.removeAll()
+        incoming.removeAll()
+        cameraOutput = nil
         queuedTrip = nil
         subscribers = 0
         stateText = "等待手錶連線"
@@ -111,18 +116,23 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
         chunkSize = max(20, central.maximumUpdateValueLength)
-        subscribers += 1
+        peers[central.identifier] = central
+        subscribers = peers.count
         stateText = "手錶已連線"
         queuedTrip = latestTrip
         flush()
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
-        subscribers = max(0, subscribers - 1)
+        peers.removeValue(forKey: central.identifier)
+        incoming.removeValue(forKey: central.identifier)
+        if cameraOutput?.peer.identifier == central.identifier { cameraOutput = nil }
+        Task { @MainActor in WatchCamera.shared.disconnected(central.identifier) }
+        subscribers = peers.count
         if subscribers == 0 {
             pending.removeAll()
             queuedTrip = nil
-            reassembler = Reassembler()
+            incoming.removeAll()
             stateText = "等待手錶連線"
         }
     }
@@ -130,8 +140,8 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         for request in requests where request.characteristic.uuid == Self.rxUUID {
             chunkSize = max(20, request.central.maximumUpdateValueLength)
-            if let value = request.value, let message = reassembler.feed(value) {
-                handle(message)
+            if let value = request.value, let message = incoming[request.central.identifier, default: Reassembler()].feed(value) {
+                handle(message, peer: request.central.identifier)
             }
         }
         if let first = requests.first {
@@ -145,8 +155,13 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     // MARK: 訊息
 
-    private func handle(_ message: Data) {
+    private func handle(_ message: Data, peer: UUID) {
         guard let parsed = WatchMessage.parse(message) else { return }
+        if case let .camera(op, id, shot) = parsed {
+            guard peers[peer] != nil else { return }
+            Task { @MainActor in WatchCamera.shared.command(op, id: id, shot: shot, peer: peer, link: self) }
+            return
+        }
         guard parsed == .sync else {
             onWatchMessage?(parsed)
             return
@@ -162,8 +177,21 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
         }
     }
 
+    // Only the requesting encrypted subscriber receives viewfinder pixels.
+    func sendCamera(_ object: [String: String], to id: UUID) {
+        guard let peer = peers[id], cameraOutput == nil, pending.isEmpty, queuedTrip == nil,
+              let bytes = try? JSONSerialization.data(withJSONObject: object) else { return }
+        cameraOutput = (peer, Framing.split(bytes, maxChunk: max(20, peer.maximumUpdateValueLength))[...])
+        flush()
+    }
+
     private func flush() {
         guard let manager, let tx else { return }
+        while var packet = cameraOutput, let chunk = packet.chunks.first {
+            guard manager.updateValue(chunk, for: tx, onSubscribedCentrals: [packet.peer]) else { return }
+            packet.chunks = packet.chunks.dropFirst()
+            cameraOutput = packet.chunks.isEmpty ? nil : packet
+        }
         while true {
             if pending.isEmpty, let data = queuedTrip {
                 queuedTrip = nil

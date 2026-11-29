@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>NSCameraUsageDescription</key><string>依你的要求，讓手錶顯示手機取景並拍照。</string>
+<key>NSPhotoLibraryAddUsageDescription</key><string>將你從手錶拍攝的照片儲存到 iPhone 相簿。</string>
 <key>CFBundleDisplayName</key><string>WatchLink</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hant</string>
 <key>CFBundleLocalizations</key><array><string>zh-Hant</string></array>

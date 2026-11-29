@@ -3,6 +3,7 @@ import WatchLinkCore
 
 /// 手錶連結的主畫面：上方是裝置卡片，接著是活動、快捷功能、天氣與行事曆。
 struct WatchLinkContentView: View {
+    @ObservedObject private var camera = WatchCamera.shared
     @ObservedObject var model: WatchLinkModel
     @ObservedObject var service: PeripheralService
 
@@ -15,6 +16,8 @@ struct WatchLinkContentView: View {
                     deviceCard
                     activityCard
                     actionTiles
+                    Button("設定手錶相機通知") { Task { await WatchCamera.shared.setupNotifications() } }
+                    if !camera.setupText.isEmpty { Text(camera.setupText).font(.footnote) }
                     if let message = model.contactsMessage {
                         Text(message).font(.footnote).foregroundStyle(.secondary)
                     }
