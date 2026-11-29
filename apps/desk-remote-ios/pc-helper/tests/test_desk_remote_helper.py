@@ -382,6 +382,43 @@ class CodexQuestionTests(FakeEnvironment):
         self.assertEqual([q['questionId'] for q in transcript.parser.pending], ['call_old_a', 'call_new'])
         self.assertEqual(transcript.page(0, '')['question']['questionId'], 'call_old_a')
 
+    def test_the_first_read_reaches_back_to_the_users_last_message(self):
+        """A conversation full of screenshots: the last 3 MB are tool output only, so the read
+        starts at the user's last message instead (home PC 11/29: 403 MB, the phone showed one
+        command group and nothing the user wrote)."""
+        path = self.sources['codex'].transcript_path(X)
+        user = lambda text: {'timestamp': '2026-11-29T10:20:00Z', 'type': 'event_msg', 'payload': {
+            'type': 'item_completed', 'item': {'type': 'UserMessage', 'content': [{'type': 'text', 'text': text}]}}}
+        append_lines(path, [user('舊的要求')])
+        # Tool output that quotes the marker is not taken for a message.
+        noise = {'timestamp': '2026-11-29T10:21:00Z', 'type': 'response_item', 'payload': {
+            'type': 'function_call_output', 'call_id': 'c0', 'output': 'grep: "UserMessage" ' + 'x' * 300}}
+        append_lines(path, [user('換成酒紅'), noise])
+        filler = {'timestamp': '2026-11-29T10:22:00Z', 'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {}}}
+        append_lines(path, [filler] * 400 + [noise])
+        tail = len(json.dumps(filler, ensure_ascii=False).encode()) * 50
+        with mock.patch.object(h, 'TAIL_BYTES', tail):
+            transcript = h.Transcript(path, h.CodexParser)
+            transcript.refresh()
+            page = transcript.page(0, '')
+            self.assertTrue(page['earlier'])
+            self.assertEqual([e['text'] for e in page['events'] if e['kind'] == 'user'], ['換成酒紅'])
+            self.assertEqual(page['events'][0]['kind'], 'user', 'starts at the message, not inside a line')
+            # More appended later reads on from there as before.
+            append_lines(path, [user('再改一次')])
+            transcript.refresh()
+            self.assertEqual([e['text'] for e in transcript.page(0, '')['events'] if e['kind'] == 'user'],
+                             ['換成酒紅', '再改一次'])
+            # When the tail has a message of its own, nothing changes: the read starts at the tail.
+            again = h.Transcript(path, h.CodexParser)
+            again.refresh()
+            self.assertEqual([e['text'] for e in again.page(0, '')['events'] if e['kind'] == 'user'], ['再改一次'])
+        with mock.patch.object(h, 'TAIL_BYTES', tail), mock.patch.object(h, 'USER_BACK_BYTES', 100):
+            far = h.Transcript(path, h.CodexParser)
+            far.offset = None
+            self.assertIsNone(far.last_user_line(Path(path).stat().st_size - tail - 2000, Path(path).stat().st_size - 2000),
+                              'not looked for further back than USER_BACK_BYTES')
+
     def test_an_older_rollout_reads_the_question_from_the_tool_call(self):
         parser = h.CodexParser()
         call = {'type': 'response_item', 'payload': {'type': 'function_call', 'name': 'request_user_input_async',

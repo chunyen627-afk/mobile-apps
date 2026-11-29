@@ -39,11 +39,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.103'
+VERSION = '0.5.104'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
 TAIL_BYTES = 3 * 1024 * 1024      # first read of a transcript starts this far from its end
+USER_BACK_BYTES = 32 * 1024 * 1024  # ...or further back, at the user's last message, when the tail has none
 MAX_EVENTS = 800                   # events kept per transcript
 FIRST_PAGE = 150                   # events sent when the app opens a conversation
 MAX_PAGE = 300
@@ -957,6 +958,16 @@ class CodexParser:
     # The lines a first read from the middle still looks at before it (Transcript.catch_up): the
     # cards and their replies.
     catch_up_marks = (b'"questions', CODEX_REPLY_TAG.encode())
+    user_marks = (b'"UserMessage"', b'"user_message"')
+
+    @staticmethod
+    def is_user_line(obj):
+        """A line with a message the user sent (the first read starts there when the tail has none)."""
+        payload = obj.get('payload')
+        if not isinstance(payload, dict):
+            return False
+        item = payload.get('item')
+        return payload.get('type') == 'user_message' or (isinstance(item, dict) and item.get('type') == 'UserMessage')
 
     # A card asked longer ago than this is not shown (home PC 11/19 evening: the 90 MB conversation
     # had 37 cards from 11/06-11/08 answered by typing instead, which writes no reply; read back by
@@ -1161,9 +1172,12 @@ class Transcript:
                 return
             if self.offset is not None and size < self.offset:
                 self.reset()  # Rewritten or truncated: start over under a new epoch.
-            start = self.offset
+            start, clean = self.offset, False
             if start is None:
                 start = max(0, size - TAIL_BYTES)
+                found = self.last_user_line(start, size) if start > 0 else None
+                if found is not None:
+                    start, clean = found, True
                 self.earlier = start > 0
                 if start > 0 and getattr(self.parser, 'catch_up_marks', None):
                     self.catch_up(start)
@@ -1173,7 +1187,7 @@ class Transcript:
             with self.path.open('rb') as handle:
                 handle.seek(start)
                 data = handle.read(size - start)
-            if self.offset is None and start > 0:
+            if self.offset is None and start > 0 and not clean:
                 cut = data.find(b'\n')  # The first line read from the middle is partial.
                 data, start = (data[cut + 1:], start + cut + 1) if cut >= 0 else (b'', size)
             end = data.rfind(b'\n')
@@ -1198,6 +1212,41 @@ class Transcript:
                     continue
                 for event in produced:
                     self.add(event)
+
+    def last_user_line(self, start, size):
+        """Where the user's last message starts, when the read from `start` would have none of it:
+        a Codex conversation full of screenshots has only tool output in its last 3 MB (home PC
+        11/29: a 403 MB rollout, the phone showed one group of commands and nothing the user wrote,
+        the last message 5 MB from the end). Looks USER_BACK_BYTES back at most; None when the tail
+        has one already, or none is found."""
+        marks = getattr(self.parser, 'user_marks', None)
+        if not marks:
+            return None
+        with self.path.open('rb') as handle:
+            def last_in(base, length):
+                handle.seek(base)
+                data = handle.read(length)
+                pos = len(data)
+                while pos > 0:
+                    hit = max(data.rfind(mark, 0, pos) for mark in marks)
+                    if hit < 0:
+                        return None
+                    begin = data.rfind(b'\n', 0, hit) + 1
+                    if begin == 0 and base > 0:
+                        return None   # the line started before this block (or is the cut one)
+                    handle.seek(base + begin)
+                    try:
+                        obj = json.loads(handle.readline().decode('utf-8'))
+                    except (ValueError, UnicodeDecodeError):
+                        obj = None
+                    if isinstance(obj, dict) and self.parser.is_user_line(obj):
+                        return base + begin
+                    pos = begin
+                return None
+            if last_in(start, size - start) is not None:
+                return None
+            low = max(0, start - USER_BACK_BYTES)
+            return last_in(low, start - low)
 
     def catch_up(self, end):
         """Before the first read from the middle: the lines with the parser's marks from the part
