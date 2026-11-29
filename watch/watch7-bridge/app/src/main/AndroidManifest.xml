@@ -60,6 +60,7 @@
             android:launchMode="singleTop"
             android:taskAffinity="io.github.chunyen627afk.watch7bridge.nav"
             android:theme="@android:style/Theme.DeviceDefault" />
+        <activity android:name=".LineMessagesActivity" android:exported="false" />
         <activity android:name=".AppsActivity" android:exported="false" />
         <activity android:name=".PhoneCameraActivity" android:exported="true" android:label="手機相機"
             android:launchMode="singleTop">

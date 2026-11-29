@@ -119,6 +119,7 @@ class BridgeService : Service(), LinkListener {
         tripDisplay.clear()
         // 斷線後 iPhone 會在重連時重送仍存在的通知，舊的先清掉
         nm.activeNotifications.filter { it.tag == TAG_ANCS }.forEach { nm.cancel(TAG_ANCS, it.id) }
+        notifyLineView()
         battery = -1
         companionAvailable = false
         trackTitle = ""
@@ -128,8 +129,13 @@ class BridgeService : Service(), LinkListener {
         onChanged?.invoke()
     }
 
+    private fun notifyLineView() {
+        sendBroadcast(Intent(LineMessagesActivity.CHANGED).setPackage(packageName))
+    }
+
     override fun onNotificationRemoved(uid: Long) {
         nm.cancel(TAG_ANCS, uid.toInt())
+        notifyLineView()
         if (navUids.remove(uid) && navUids.isEmpty()) nm.cancel(TAG_NAV, ID_NAV)
     }
 
@@ -151,10 +157,19 @@ class BridgeService : Service(), LinkListener {
             quiet -> CH_QUIET
             else -> CH_MESSAGE
         }
-        val body = listOf(attrs.subtitle, attrs.message).filter { it.isNotBlank() }.joinToString("\n")
+        val display = if (isCall || attrs.appId == LineMessagesActivity.LINE_APP) {
+            android.util.Log.d("Watch7Bridge", "preview kind=" + (if (isCall) "call" else "line") +
+                " title=" + attrs.title.isNotBlank() + " subtitle=" + attrs.subtitle.isNotBlank() +
+                " body=" + attrs.message.isNotBlank())
+            NotificationPreview.from(appLabel(attrs.appId), attrs.title, attrs.subtitle, attrs.message, isCall)
+        } else {
+            NotificationPreview(attrs.title.ifBlank { appLabel(attrs.appId) },
+                listOf(attrs.subtitle, attrs.message).filter { it.isNotBlank() }.joinToString("\n"))
+        }
+        val body = display.body
         val b = NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_link)
-            .setContentTitle(attrs.title.ifBlank { appLabel(attrs.appId) })
+            .setContentTitle(display.heading)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setSubText(appLabel(attrs.appId))
@@ -186,6 +201,7 @@ class BridgeService : Service(), LinkListener {
             return
         }
         nm.notify(TAG_ANCS, event.uid.toInt(), b.build())
+        if (attrs.appId == LineMessagesActivity.LINE_APP) notifyLineView()
     }
 
     override fun onBattery(percent: Int) {
@@ -319,7 +335,7 @@ class BridgeService : Service(), LinkListener {
         const val EXTRA_POSITIVE = "positive"
 
         private const val ID_LINK = 1
-        private const val TAG_ANCS = "ancs"
+        internal const val TAG_ANCS = "ancs"
         private const val CH_LINK = "link"
         private const val CH_MESSAGE = "message"
         private const val CH_QUIET = "quiet"
