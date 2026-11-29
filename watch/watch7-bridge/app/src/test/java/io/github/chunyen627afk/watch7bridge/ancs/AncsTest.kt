@@ -174,8 +174,8 @@ class AncsTest {
         assertEquals("152 公里", io.github.chunyen627afk.watch7bridge.PlaceList.distance(152000))
         assertEquals("", io.github.chunyen627afk.watch7bridge.PlaceList.distance(-1))
         val place = io.github.chunyen627afk.watch7bridge.PlaceList.Place("工研院", "310台灣新竹縣竹東鎮中興路四段195號", 3200)
-        assertEquals("3.2 公里 · 新竹縣竹東鎮", io.github.chunyen627afk.watch7bridge.PlaceList.subtitle(place))
-        assertEquals("8.5 公里 · 新竹市東區", io.github.chunyen627afk.watch7bridge.PlaceList.subtitle(place.copy(detail = "300台灣新竹市東區光復路二段321號", meters = 8540)))
+        assertEquals("3.2 公里 · 新竹縣竹東鎮中興路四段195號", io.github.chunyen627afk.watch7bridge.PlaceList.subtitle(place))
+        assertEquals("8.5 公里 · 新竹市東區光復路二段321號", io.github.chunyen627afk.watch7bridge.PlaceList.subtitle(place.copy(detail = "300台灣新竹市東區光復路二段321號", meters = 8540)))
         assertEquals("420 公尺", io.github.chunyen627afk.watch7bridge.PlaceList.subtitle(place.copy(detail = "", meters = 420)))
     }
 }

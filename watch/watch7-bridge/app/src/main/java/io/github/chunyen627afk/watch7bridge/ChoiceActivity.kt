@@ -57,15 +57,37 @@ class ChoiceActivity : Activity() {
             setPadding(0, 0, 0, (6 * density).toInt())
         })
         places.forEachIndexed { index, place ->
-            column.addView(Button(this).apply {
-                text = place.name + "\n" + PlaceList.subtitle(place)
-                textSize = 15f
-                isAllCaps = false
-                maxLines = 3
-                ellipsize = TextUtils.TruncateAt.END
+            // 名稱與地址各一列；太長就用跑馬燈捲動，不截斷
+            fun line(content: String, size: Float, color: Int) = TextView(this).apply {
+                text = content
+                textSize = size
+                setTextColor(color)
                 gravity = Gravity.CENTER
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.MARQUEE
+                marqueeRepeatLimit = -1
+                setHorizontallyScrolling(true)
+                isSelected = true
+            }
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.rgb(51, 49, 63))
+                    cornerRadius = 26 * density
+                }
+                val h = (14 * density).toInt()
+                val v = (9 * density).toInt()
+                setPadding(h, v, h, v)
+                isClickable = true
                 setOnClickListener { choose(index) }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(line(place.name, 17f, android.graphics.Color.WHITE))
+                val sub = PlaceList.subtitle(place)
+                if (sub.isNotEmpty()) addView(line(sub, 14f, android.graphics.Color.rgb(190, 200, 215)))
+            }
+            column.addView(item, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = (5 * density).toInt() })
         }
         column.addView(Button(this).apply {
             text = "取消"
@@ -126,12 +148,9 @@ object PlaceList {
         else -> "${meters / 1000} 公里"
     }
 
-    private val district = Regex("^(.{2,3}[縣市])(.{1,4}?[區鎮鄉市])?")
-
-    /** 距離在前（最好認），後面只留縣市與鄉鎮區，一列放得下。 */
+    /** 距離在前（最好認），後面是完整地址（去掉郵遞區號與「台灣」）；太長由畫面用跑馬燈捲動。 */
     fun subtitle(place: Place): String {
         val address = place.detail.trimStart { it.isDigit() || it == ' ' }.removePrefix("台灣").removePrefix("臺灣").trim()
-        val area = district.find(address)?.value ?: address.take(8)
-        return listOf(distance(place.meters), area).filter { it.isNotEmpty() }.joinToString(" · ")
+        return listOf(distance(place.meters), address).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 }
