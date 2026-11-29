@@ -18,6 +18,7 @@ public struct WatchStatus: Codable, Equatable {
 /// 手錶送到 iPhone 的訊息。必須與手錶端 BridgeService／LinkManager 一致。
 public enum WatchMessage: Equatable {
     case sync
+    case health(HealthBatch)
     case status(WatchStatus)
     case findPhone
     /// 手錶上用語音說出的目的地。
@@ -37,6 +38,9 @@ public enum WatchMessage: Equatable {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let type = object["t"] as? String else { return nil }
         switch type {
+        case "health":
+            guard let batch = try? JSONDecoder().decode(HealthBatch.self, from: data), batch.valid else { return nil }
+            return .health(batch)
         case "sync":
             return .sync
         case "find":

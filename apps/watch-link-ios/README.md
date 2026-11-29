@@ -2,6 +2,12 @@
 
 搭配 [`watch/watch7-bridge`](../../watch/watch7-bridge) 使用。iPhone 上的通知、來電、媒體控制不需要這個 App；它提供天氣、行事曆與從本 App 開始的 Google 導航。
 
+## 心跳與睡眠（工具箱 0.8.0 build 34）
+
+手錶連結頁顯示近七日心率範圍與平均、非運動清醒時段的估計值，以及依醒來日期加總的睡眠時數。平均依各十分鐘格的樣本數加權。睡眠依成對的狀態變化計算，中途清醒時間扣除；資料不足時顯示待同步。此版使用工具箱本機檔案保存約 90 天，寫入成功才通知手錶清除。重新傳送同一格會更新原紀錄。
+
+使用者已在 iPhone 安裝 build 33，在手錶上確認出現多目的地清單。實際道路導航、鎖屏改道、恆亮耗電，以及 build 34 健康資料的實機同步仍待驗證。編譯及模擬器結果以本次建置的 [工具箱工作流程](https://github.com/chunyen627-afk/mobile-apps/actions/workflows/toolbox-ios.yml?query=branch%3Aclaude%2Ftoolbox-ios) 為準。
+
 ## 導航（0.2.0）
 
 在右上角選「導航」。首次使用時輸入自己的 Google Maps Platform 金鑰，開啟 Maps SDK for iOS 和 Navigation SDK for iOS，並依實際簽署後的 Bundle ID 限制金鑰。導航服務需要啟用計費。金鑰只存在本機鑰匙圈。允許定位並接受 Google 條款後，長按地圖指定目的地，選步行或開車，再按「開始導航」。每個新步驟或重新規劃事件都透過現有加密藍牙服務送到手錶，距離為沿路到下一步的公尺數。手動結束或抵達會清除手錶導航。需要支援導航的新版 Watch7 橋接。純通知鏡射無須此 App。

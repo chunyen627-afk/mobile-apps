@@ -59,6 +59,10 @@ final class WatchLinkModel: ObservableObject {
     @Published var contactsAuthorized = false
     @Published var contactsMessage: String?
 
+    @Published private(set) var health = HealthHistory()
+    @Published private(set) var healthError: String?
+    private let healthFile = WatchHealthFile(file: URL.applicationSupportDirectory
+        .appendingPathComponent("WatchHealth/history.json"))
     let isDemo: Bool
 
     init() {
@@ -79,6 +83,10 @@ final class WatchLinkModel: ObservableObject {
             }
             service.onWatchMessage = { [weak self] message in
                 Task { @MainActor in self?.handle(message) }
+            }
+            Task {
+                do { health = try await healthFile.load() }
+                catch { healthError = "無法讀取手機上的健康紀錄" }
             }
             service.start()
         }
@@ -106,6 +114,16 @@ final class WatchLinkModel: ObservableObject {
 
     private func handle(_ message: WatchMessage) {
         switch message {
+        case .health(let batch):
+            Task {
+                do {
+                    health = try await healthFile.receive(batch, now: Date())
+                    healthError = nil
+                    service.send(batch.acknowledgement)
+                } catch {
+                    healthError = "手機尚未存妥，手錶會在下次同步重送"
+                }
+            }
         case .status(let status):
             watchStatus = status
             stepHistory = StepHistory.record(stepHistory, day: StepHistory.dayKey(Date(), calendar: .current), steps: status.steps)

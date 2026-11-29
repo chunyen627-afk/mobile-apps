@@ -20,6 +20,7 @@ struct WatchLinkContentView: View {
                     }
                     weatherCard
                     calendarCard
+                    WatchHealthCard(model: model).card()
                     Text("工具箱要留在背景，手錶才要得到資料；請不要從多工畫面把它滑掉。資料只經由藍牙送到已配對的手錶，天氣來自 Open-Meteo。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
