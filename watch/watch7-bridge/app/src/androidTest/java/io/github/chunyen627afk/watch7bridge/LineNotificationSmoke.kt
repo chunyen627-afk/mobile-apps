@@ -43,18 +43,35 @@ fun Instrumentation.checkLineNotifications() {
     try {
         fun sample(event: Int, title: String, subtitle: String, message: String, expected: String) {
             runOnMainSync {
-                service.onNotification(AncsEvent(event, Ancs.FLAG_SILENT, 4, 1, uid), AncsAttributes(uid,
+                service.onNotification(AncsEvent(event, 0, 4, 1, uid), AncsAttributes(uid,
                     mapOf(Ancs.ATTR_APP_ID to "jp.naver.line", Ancs.ATTR_TITLE to title,
                         Ancs.ATTR_SUBTITLE to subtitle, Ancs.ATTR_MESSAGE to message)))
             }
             awaitCondition("Posted notification missing expected synthetic sender or body") {
-                val extras = nm.activeNotifications.firstOrNull { it.id == uid.toInt() && it.tag == "ancs" }?.notification?.extras
-                extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() == expected &&
+                val posted = nm.activeNotifications.firstOrNull { it.id == uid.toInt() && it.tag == "ancs" }?.notification
+                    ?: return@awaitCondition false
+                if (posted.contentIntent == null) return@awaitCondition false
+                val channel = nm.getNotificationChannel(posted.channelId)
+                if (event == Ancs.EVENT_ADDED && (channel.importance != NotificationManager.IMPORTANCE_HIGH ||
+                    !channel.shouldVibrate())) return@awaitCondition false
+                if (event == Ancs.EVENT_MODIFIED && channel.importance != NotificationManager.IMPORTANCE_LOW) return@awaitCondition false
+                val extras = posted.extras
+                extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == expected &&
                     extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() == message
             }
             awaitCondition("LINE page missing expected synthetic sender or body") { inPage(expected) && inPage(message) }
         }
+        val filteredUid = uid xor 0x80000000L
+        if (AppRules(ctx).importantOnly) {
+            runOnMainSync {
+                service.onNotification(AncsEvent(Ancs.EVENT_ADDED, 0, 0, 1, filteredUid),
+                    AncsAttributes(filteredUid, mapOf(Ancs.ATTR_APP_ID to "example.promotion")))
+            }
+        }
         sample(Ancs.EVENT_ADDED, "測試小林", "", "測試訊息：我到了", "測試小林")
+        if (AppRules(ctx).importantOnly) {
+            check(nm.activeNotifications.none { it.tag == "ancs" && it.id == filteredUid.toInt() })
+        }
         sample(Ancs.EVENT_MODIFIED, "未知", "測試群組", "測試小李：明天見", "測試群組")
         runOnMainSync { service.onNotificationRemoved(uid) }
         awaitCondition("Cleared synthetic message still visible") { !inPage("測試小李：明天見") }

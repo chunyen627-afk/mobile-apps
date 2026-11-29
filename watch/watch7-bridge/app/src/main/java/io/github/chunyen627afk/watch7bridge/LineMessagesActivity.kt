@@ -16,6 +16,13 @@ import android.widget.TextView
 /** Read only notifications posted by this bridge. Clearing a notification also removes it here. */
 class LineMessagesActivity : Activity() {
     private lateinit var rows: LinearLayout
+    private var lastRows: List<Triple<Long, String, String>>? = null
+    private val updateWhileOpen = object : Runnable {
+        override fun run() {
+            refresh()
+            rows.postDelayed(this, 1000)
+        }
+    }
     private val changes = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = refresh()
     }
@@ -32,11 +39,13 @@ class LineMessagesActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        BridgeService.start(this)
         registerReceiver(changes, IntentFilter(CHANGED), Context.RECEIVER_NOT_EXPORTED)
-        refresh()
+        updateWhileOpen.run()
     }
 
     override fun onStop() {
+        rows.removeCallbacks(updateWhileOpen)
         unregisterReceiver(changes)
         super.onStop()
     }
@@ -45,6 +54,14 @@ class LineMessagesActivity : Activity() {
         val messages = getSystemService(NotificationManager::class.java).activeNotifications
             .filter { it.tag == BridgeService.TAG_ANCS && it.notification.group == LINE_APP }
             .sortedByDescending { it.notification.`when` }
+            .map { entry ->
+                val n = entry.notification
+                val sender = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                val text = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: n.extras.getCharSequence(Notification.EXTRA_TEXT)
+                Triple(n.`when`.takeIf { it > 0 } ?: entry.postTime, sender, text?.toString().orEmpty())
+            }
+        if (messages == lastRows) return
+        lastRows = messages
         rows.removeAllViews()
         label("LINE 訊息", 18f)
         if (messages.isEmpty()) {
@@ -52,14 +69,10 @@ class LineMessagesActivity : Activity() {
             return
         }
         val time = android.text.format.DateFormat.getTimeFormat(this)
-        for (message in messages) {
-            val n = message.notification
-            val sender = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-            val text = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-                ?: n.extras.getCharSequence(Notification.EXTRA_TEXT)
-            val date = java.util.Date(n.`when`.takeIf { it > 0 } ?: message.postTime)
+        for ((whenPosted, sender, text) in messages) {
+            val date = java.util.Date(whenPosted)
             label(time.format(date) + "　" + sender.ifBlank { "LINE" }, 14f)
-            label(text?.takeIf { it.isNotBlank() } ?: "手機未提供訊息預覽", 16f)
+            label(text.takeIf { it.isNotBlank() } ?: "手機未提供訊息預覽", 16f)
         }
     }
 

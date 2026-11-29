@@ -20,6 +20,13 @@ class AppRules(ctx: Context) {
     fun isAllowed(appId: String): Boolean =
         appId !in prefs.getStringSet(KEY_BLOCKED, emptySet()).orEmpty()
 
+    var importantOnly: Boolean
+        get() = prefs.getBoolean("important_only", true)
+        set(value) { prefs.edit().putBoolean("important_only", value).apply() }
+
+    fun accepts(appId: String, call: Boolean): Boolean =
+        isAllowed(appId) && (!importantOnly || isImportantSource(appId, call))
+
     fun isQuiet(appId: String): Boolean =
         appId in prefs.getStringSet("quiet", emptySet()).orEmpty()
 
@@ -39,3 +46,7 @@ class AppRules(ctx: Context) {
         const val KEY_BLOCKED = "blocked"
     }
 }
+
+internal fun isImportantSource(appId: String, call: Boolean): Boolean =
+    call || appId == LineMessagesActivity.LINE_APP || appId == "com.apple.MobileSMS" ||
+        appId == "com.apple.mobilephone" || appId == "com.apple.facetime"

@@ -25,10 +25,19 @@ class AppsActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 16)
         })
-        val apps = rules.seen()
+        col.addView(android.widget.Switch(this).apply {
+            text = "只收來電、簡訊與 LINE"
+            isChecked = rules.importantOnly
+            setOnCheckedChangeListener { _, enabled ->
+                rules.importantOnly = enabled
+                BridgeService.instance?.applyNotificationFilter()
+                recreate()
+            }
+        })
+        val apps = rules.seen().filter { !rules.importantOnly || isImportantSource(it, false) }
         if (apps.isEmpty()) {
             col.addView(TextView(this).apply {
-                text = "還沒有收過任何通知。收過之後 App 才會出現在這裡。"
+                text = "尚未收到符合目前設定的通知。"
                 textSize = 12f
                 gravity = Gravity.CENTER
             })

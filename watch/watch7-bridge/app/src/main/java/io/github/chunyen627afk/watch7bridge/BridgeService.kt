@@ -73,7 +73,9 @@ class BridgeService : Service(), LinkListener {
             linkNotification("啟動中"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
+        trimMirroredMessages()
         rules = AppRules(this)
+        applyNotificationFilter()
         steps = StepCounter(this)
         steps.start()
         findAlert = FindAlert(this)
@@ -129,6 +131,17 @@ class BridgeService : Service(), LinkListener {
         onChanged?.invoke()
     }
 
+    fun applyNotificationFilter() {
+        if (!rules.importantOnly) return
+        nm.activeNotifications.filter { entry ->
+            entry.tag == TAG_NAV || (entry.tag == TAG_ANCS && !rules.accepts(
+                entry.notification.group.orEmpty(), entry.notification.category in
+                    setOf(Notification.CATEGORY_CALL, Notification.CATEGORY_MISSED_CALL)))
+        }.forEach { nm.cancel(it.tag, it.id) }
+        navUids.clear()
+        notifyLineView()
+    }
+
     private fun notifyLineView() {
         sendBroadcast(Intent(LineMessagesActivity.CHANGED).setPackage(packageName))
     }
@@ -146,8 +159,10 @@ class BridgeService : Service(), LinkListener {
         // 連線時 iPhone 會把通知中心裡的舊通知全部重送一次；那些不顯示，只顯示連線後新來的
         rules.remember(attrs.appId)
         if (event.preExisting && !isCall) return
-        if (!rules.isAllowed(attrs.appId)) return
+        val missedCall = event.category == Ancs.CATEGORY_MISSED_CALL
+        if (!rules.accepts(attrs.appId, isCall || missedCall)) return
         val isNav = attrs.appId in NAV_APPS
+        val isLine = attrs.appId == LineMessagesActivity.LINE_APP
         val muted = rules.isQuiet(attrs.appId)
         val quiet = muted || event.silent || event.eventId == Ancs.EVENT_MODIFIED
         val channel = when {
@@ -155,6 +170,7 @@ class BridgeService : Service(), LinkListener {
             isCall -> CH_CALL
             isNav -> CH_NAV
             quiet -> CH_QUIET
+            isLine -> lineAlertChannel()
             else -> CH_MESSAGE
         }
         val display = if (isCall || attrs.appId == LineMessagesActivity.LINE_APP) {
@@ -177,9 +193,19 @@ class BridgeService : Service(), LinkListener {
             .setOnlyAlertOnce(quiet)
             .setAutoCancel(!isCall)
             .setOngoing(isCall)
-            .setCategory(if (isCall) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_MESSAGE)
+            .setCategory(when {
+                isCall -> Notification.CATEGORY_CALL
+                missedCall -> Notification.CATEGORY_MISSED_CALL
+                else -> Notification.CATEGORY_MESSAGE
+            })
             .setPriority(if (isCall) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
 
+        if (isLine && !isCall) {
+            val open = PendingIntent.getActivity(this, 0, Intent(this, LineMessagesActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            b.setContentIntent(open).setAutoCancel(false)
+            if (channel == CH_LINE) b.setPriority(NotificationCompat.PRIORITY_HIGH)
+        }
         if (muted) b.setSilent(true)
         parseAncsDate(attrs.date)?.let { b.setWhen(it).setShowWhen(true) }
 
@@ -200,8 +226,24 @@ class BridgeService : Service(), LinkListener {
             navUids.add(event.uid)
             return
         }
-        nm.notify(TAG_ANCS, event.uid.toInt(), b.build())
+        val notification = b.build()
+        if (!isCall && !trimMirroredMessages(event.uid.toInt(), notification.`when`)) return
+        nm.notify(TAG_ANCS, event.uid.toInt(), notification)
         if (attrs.appId == LineMessagesActivity.LINE_APP) notifyLineView()
+    }
+
+    /** Leave notification slots for new arrivals, calls, navigation and system group summaries. */
+    private fun trimMirroredMessages(incomingId: Int? = null, incomingTime: Long = 0): Boolean {
+        val existing = nm.activeNotifications.filter {
+            it.tag == TAG_ANCS && it.notification.category != Notification.CATEGORY_CALL && it.id != incomingId
+        }
+        val slots = if (incomingId == null) MAX_MIRRORED_MESSAGES else MAX_MIRRORED_MESSAGES - 1
+        if (existing.size <= slots) return true
+        val newestFirst = existing.sortedByDescending { it.notification.`when` }
+        // Reconnects can replay old messages after newer ones without the ANCS pre-existing flag.
+        if (incomingId != null && incomingTime < newestFirst[slots].notification.`when`) return false
+        newestFirst.drop(slots).forEach { nm.cancel(TAG_ANCS, it.id) }
+        return true
     }
 
     override fun onBattery(percent: Int) {
@@ -318,11 +360,22 @@ class BridgeService : Service(), LinkListener {
             .build()
     }
 
+    private fun lineAlertChannel(): String {
+        val shared = nm.getNotificationChannel(CH_MESSAGE)
+        return if (shared.importance < NotificationManager.IMPORTANCE_DEFAULT ||
+            shared.hasUserSetImportance() || shared.hasUserSetSound()) CH_MESSAGE else CH_LINE
+    }
+
     private fun createChannels() {
         fun ch(id: String, name: String, importance: Int) =
             nm.createNotificationChannel(NotificationChannel(id, name, importance))
         ch(CH_LINK, "連線狀態", NotificationManager.IMPORTANCE_MIN)
         ch(CH_MESSAGE, "iPhone 通知", NotificationManager.IMPORTANCE_DEFAULT)
+        nm.createNotificationChannel(NotificationChannel(CH_LINE, "LINE 訊息提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null)
+            vibrationPattern = longArrayOf(0, 180, 100, 180)
+            enableVibration(true)
+        })
         ch(CH_QUIET, "iPhone 通知（靜音）", NotificationManager.IMPORTANCE_LOW)
         ch(CH_CALL, "來電", NotificationManager.IMPORTANCE_HIGH)
         ch(CH_NAV, "導航提示", NotificationManager.IMPORTANCE_HIGH)
@@ -335,8 +388,10 @@ class BridgeService : Service(), LinkListener {
         const val EXTRA_POSITIVE = "positive"
 
         private const val ID_LINK = 1
+        internal const val MAX_MIRRORED_MESSAGES = 24
         internal const val TAG_ANCS = "ancs"
         private const val CH_LINK = "link"
+        private const val CH_LINE = "line_messages"
         private const val CH_MESSAGE = "message"
         private const val CH_QUIET = "quiet"
         private const val CH_CALL = "call"
