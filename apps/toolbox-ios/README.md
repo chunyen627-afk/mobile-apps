@@ -35,6 +35,8 @@
 
 驗證狀態：雲端模擬器全部通過（工具箱畫面測試 9 項、手錶連結單元測試 26 項，以及其他工具的既有測試）。模擬器只能驗證編譯、畫面與文字處理；語音辨識、背景定位、實際道路導航、與手錶之間的錄音傳輸都尚未在實機驗證。
 
+安裝檔以未簽署 IPA 交給使用者自行簽署安裝，未公開發佈。
+
 ## 手錶連結（0.7.0 build 31）
 
 **維護交接**　iPhone 工具箱請從 `claude/toolbox-ios` 拉取最新版。分頁入口在 `Toolbox/ToolboxApp.swift`，藍牙、導航畫面與協定共用碼在 [apps/watch-link-ios](../watch-link-ios)。Watch7 端與獨立版在[橋接分支](https://github.com/chunyen627-afk/mobile-apps/tree/claude/watch7-bridge)；若修改藍牙訊息格式，請同步檢查兩端相容性。
