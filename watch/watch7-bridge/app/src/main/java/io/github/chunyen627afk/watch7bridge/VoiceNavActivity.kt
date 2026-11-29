@@ -87,6 +87,16 @@ class VoiceNavActivity : Activity() {
         BridgeService.instance?.link?.probe(10_000)
         // 測試用：當作 iPhone 沒回應，走一次自動修復
         if (intent.getBooleanExtra("heal", false)) { BridgeService.instance?.link?.debugHeal(); finish(); return }
+        // 測試用：顯示一份假的候選地點清單
+        if (intent.getBooleanExtra("choicedemo", false)) {
+            ChoiceActivity.open(this, "{\"t\":\"choices\",\"q\":\"工研院\",\"items\":[" +
+                "{\"n\":\"工業技術研究院中興院區\",\"d\":\"310台灣新竹縣竹東鎮中興路四段195號\",\"m\":3200}," +
+                "{\"n\":\"工研院光復院區\",\"d\":\"300台灣新竹市東區光復路二段321號\",\"m\":8540}," +
+                "{\"n\":\"工研院六甲院區\",\"d\":\"734台灣台南市六甲區工研路8號\",\"m\":152000}," +
+                "{\"n\":\"工研院宿舍\",\"d\":\"\",\"m\":420}]}")
+            finish()
+            return
+        }
         // 測試用：顯示一段假的導航，檢查恆亮與叫回
         if (intent.getBooleanExtra("tripdemo", false)) {
             BridgeService.instance?.tripDisplay?.receive(org.json.JSONObject(
