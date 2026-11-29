@@ -65,6 +65,26 @@ final class VoiceNavigationMessageTests: XCTestCase {
         XCTAssertNil(WatchMessage.parse(Data("{\"t\":\"navigate\",\"q\":\"  \"}".utf8)))
         XCTAssertEqual(WatchMessage.parse(Data("{\"t\":\"navigate_stop\"}".utf8)), .stopNavigation)
     }
+
+    func testPlaceChoicesOrderAndMessages() {
+        let items = [
+            PlaceChoice(name: "工研院六甲院區", detail: "台南市", meters: 92_000),
+            PlaceChoice(name: "工研院中興院區", detail: "竹東鎮", meters: 3_200),
+            PlaceChoice(name: "工研院中興院區", detail: "竹東鎮", meters: 3_200),
+            PlaceChoice(name: "工研院光復院區", detail: "新竹市", meters: 8_500),
+            PlaceChoice(name: "工研院南分院", detail: "台南市", meters: 95_000),
+            PlaceChoice(name: "工研院宿舍", detail: "竹東鎮", meters: 100),
+        ]
+        // 留最相關的前四筆（重複的不算），再由近到遠
+        XCTAssertEqual(PlaceChoices.order(items), [1, 3, 0, 4])
+        XCTAssertEqual(PlaceChoices.order([items[0]]), [0])
+        XCTAssertEqual(PlaceChoices.order([items[1], items[2]]), [0])
+        XCTAssertEqual(String(decoding: PhoneCommand.choices(query: "工研院", items: [items[1]]), as: UTF8.self),
+                       "{\"items\":[{\"d\":\"竹東鎮\",\"m\":3200,\"n\":\"工研院中興院區\"}],\"q\":\"工研院\",\"t\":\"choices\"}")
+        XCTAssertEqual(WatchMessage.parse(Data("{\"t\":\"choose\",\"i\":2}".utf8)), .choose(2))
+        XCTAssertNil(WatchMessage.parse(Data("{\"t\":\"choose\"}".utf8)))
+        XCTAssertNil(WatchMessage.parse(Data("{\"t\":\"choose\",\"i\":-1}".utf8)))
+    }
 }
 
 final class VoiceQueryTests: XCTestCase {

@@ -42,6 +42,8 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
     private var sketch: RouteSketch?
     private var pendingVoice: (query: String, nearest: Bool)?
     private var resolving = false
+    private var candidates: [Place] = []
+    private var choiceTimeout: Timer?
 
     @Published var query = ""
     @Published private(set) var results: [Place] = []
@@ -123,22 +125,58 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
             self.resolving = false
             self.pendingVoice = nil
             var items = response?.mapItems ?? []
-            if pending.nearest {
-                func away(_ item: MKMapItem) -> CLLocationDistance {
-                    let c = item.placemark.coordinate
-                    return here.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
-                }
-                items.sort { away($0) < away($1) }
+            func away(_ c: CLLocationCoordinate2D) -> CLLocationDistance {
+                here.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
             }
-            guard let item = items.first else {
+            if pending.nearest {
+                items.sort { away($0.placemark.coordinate) < away($1.placemark.coordinate) }
+            }
+            guard !items.isEmpty else {
                 self.stop("找不到「\(pending.query)」")
                 return
             }
-            let name = item.name ?? pending.query
-            self.destination = Place(name: name, detail: item.placemark.title ?? "", coordinate: item.placemark.coordinate)
-            let detail = item.placemark.title ?? ""
-            self.update("routing", detail.isEmpty ? "前往 \(name)" : "前往 \(name)\n\(detail)")
-            self.route(from: here.coordinate)
+            let places = items.map { item in
+                Place(name: item.name ?? pending.query, detail: item.placemark.title ?? "", coordinate: item.placemark.coordinate)
+            }
+            if !pending.nearest, places.count > 1 {
+                // 同名地點有好幾個（例如不同院區、分店）：讓使用者在手錶上選，不替他猜
+                let all = places.map { place in
+                    PlaceChoice(name: place.name, detail: place.detail, meters: Int(away(place.coordinate)))
+                }
+                let order = PlaceChoices.order(all)
+                if order.count > 1, self.bridge.send(PhoneCommand.choices(query: pending.query, items: order.map { all[$0] })) {
+                    self.candidates = order.map { places[$0] }
+                    self.update("routing", "請在手錶選擇地點")
+                    self.choiceTimeout?.invalidate()
+                    self.choiceTimeout = Timer.scheduledTimer(withTimeInterval: 90, repeats: false) { [weak self] _ in
+                        guard let self, self.tripID == id, !self.candidates.isEmpty else { return }
+                        self.stop("沒有選擇地點")
+                    }
+                    return
+                }
+            }
+            self.go(to: places[0], from: here.coordinate)
+        }
+    }
+
+    private func go(to place: Place, from origin: CLLocationCoordinate2D) {
+        destination = place
+        update("routing", place.detail.isEmpty ? "前往 \(place.name)" : "前往 \(place.name)\n\(place.detail)")
+        route(from: origin)
+    }
+
+    /// 使用者在手錶清單上點了第 `index` 筆。
+    func choose(_ index: Int) {
+        guard active, candidates.indices.contains(index) else { return }
+        let place = candidates[index]
+        candidates = []
+        choiceTimeout?.invalidate()
+        choiceTimeout = nil
+        // 有現成的位置就立刻規劃；沒有的話下一次定位更新會接手
+        if let here = location.location {
+            go(to: place, from: here.coordinate)
+        } else {
+            destination = place
         }
     }
 
@@ -188,6 +226,9 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
         sketch = nil
         pendingVoice = nil
         resolving = false
+        candidates = []
+        choiceTimeout?.invalidate()
+        choiceTimeout = nil
         update("ended", text)
         tripID = nil
         steps = []
@@ -238,6 +279,8 @@ final class AppleTripController: NSObject, ObservableObject, CLLocationManagerDe
                 resolveVoice(near: here)
                 return
             }
+            // 等使用者在手錶上選地點
+            if !candidates.isEmpty { return }
             if !rerouting {
                 update("routing", "正在規劃路線")
                 route(from: here.coordinate)

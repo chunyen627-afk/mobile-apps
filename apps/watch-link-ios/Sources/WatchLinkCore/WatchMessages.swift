@@ -23,6 +23,8 @@ public enum WatchMessage: Equatable {
     /// 手錶上用語音說出的目的地。
     case navigate(query: String, mode: String)
     case stopNavigation
+    /// 同名地點有好幾個時，使用者在手錶清單上點的那一筆（清單中的順序，從 0 起算）。
+    case choose(Int)
     /// 手錶錄下的一段語音（m4a），交給 iPhone 辨識。
     case voice(Data)
 
@@ -45,6 +47,9 @@ public enum WatchMessage: Equatable {
             return .navigate(query: query, mode: (object["mode"] as? String) ?? "scooter")
         case "navigate_stop":
             return .stopNavigation
+        case "choose":
+            guard let index = (object["i"] as? NSNumber)?.intValue, index >= 0 else { return nil }
+            return .choose(index)
         case "status":
             return .status(WatchStatus(
                 battery: (object["battery"] as? NSNumber)?.intValue ?? -1,
@@ -67,8 +72,42 @@ public enum PhoneCommand {
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }
 
+    /// 同名地點有好幾個時，把候選清單送到手錶讓使用者選。
+    public static func choices(query: String, items: [PlaceChoice]) -> Data {
+        let list: [[String: Any]] = items.map { ["n": $0.name, "d": $0.detail, "m": $0.meters] }
+        let object: [String: Any] = ["t": "choices", "q": query, "items": list]
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+    }
+
     public static func findWatch(on: Bool) -> Data {
         Data("{\"t\":\"find\",\"on\":\(on ? "true" : "false")}".utf8)
+    }
+}
+
+/// 手錶清單上的一個候選地點。
+public struct PlaceChoice: Equatable {
+    public var name: String
+    public var detail: String
+    public var meters: Int
+    public init(name: String, detail: String, meters: Int) {
+        self.name = name
+        self.detail = detail
+        self.meters = meters
+    }
+}
+
+public enum PlaceChoices {
+    /// 要列在手錶上的候選：保留搜尋結果最相關的前 `limit` 筆（去掉名稱與地址都相同的重複），再由近到遠排。
+    /// 傳回的是原陣列的索引。只剩一筆時表示不用問，直接前往。
+    public static func order(_ items: [PlaceChoice], limit: Int = 4) -> [Int] {
+        var seen = Set<String>()
+        var kept: [Int] = []
+        for (index, item) in items.enumerated() {
+            guard seen.insert(item.name + "\n" + item.detail).inserted else { continue }
+            kept.append(index)
+            if kept.count >= limit { break }
+        }
+        return kept.sorted { items[$0].meters < items[$1].meters }
     }
 }
 

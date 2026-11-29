@@ -116,6 +116,8 @@ final class WatchLinkModel: ObservableObject {
             appleTrip.startByVoice(query: query, mode: mode)
         case .stopNavigation:
             if appleTrip.active { appleTrip.stop() }
+        case .choose(let index):
+            appleTrip.choose(index)
         case .voice(let audio):
             handleVoice(audio)
         case .sync:
