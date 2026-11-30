@@ -1,0 +1,8 @@
+<resources>
+    <color name="launcher_camera_bg">#7138AC</color>
+    <color name="launcher_inbox_bg">#22843F</color>
+    <color name="launcher_link_bg">#1751A0</color>
+    <color name="launcher_nav_bg">#007569</color>
+    <color name="launcher_voice_bg">#B34918</color>
+    <color name="launcher_workout_bg">#AB3455</color>
+</resources>

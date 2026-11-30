@@ -27,7 +27,7 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@drawable/ic_link"
+        android:icon="@mipmap/launcher_link"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.DeviceDefault">
 
@@ -45,17 +45,12 @@
         </activity>
 
         <activity
-            android:name=".NavActivity"
+            android:name=".NavActivity" android:icon="@mipmap/launcher_nav"
             android:exported="true"
             android:label="手錶導航"
             android:launchMode="singleTask"
             android:taskAffinity="io.github.chunyen627afk.watch7bridge.nav"
-            android:theme="@android:style/Theme.DeviceDefault">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:theme="@android:style/Theme.DeviceDefault" />
         <activity
             android:name=".ChoiceActivity"
             android:exported="false"
@@ -64,7 +59,7 @@
             android:taskAffinity="io.github.chunyen627afk.watch7bridge.nav"
             android:theme="@android:style/Theme.DeviceDefault" />
         <activity android:name=".LineMessagesActivity" android:exported="true"
-            android:label="LINE 收件匣" android:icon="@drawable/ic_inbox"
+            android:label="LINE 收件匣" android:icon="@mipmap/launcher_inbox"
             android:taskAffinity="io.github.chunyen627afk.watch7bridge.inbox" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -72,7 +67,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".AppsActivity" android:exported="false" />
-        <activity android:name=".PhoneCameraActivity" android:exported="true" android:label="手機相機"
+        <activity android:name=".PhoneCameraActivity" android:icon="@mipmap/launcher_camera" android:exported="true" android:label="手機相機"
             android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -81,17 +76,12 @@
         </activity>
         <activity android:name=".CameraActivity" android:exported="false" />
         <activity
-            android:name=".VoiceNavActivity"
+            android:name=".VoiceNavActivity" android:icon="@mipmap/launcher_voice"
             android:exported="true"
             android:label="語音導航"
             android:taskAffinity=""
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.DeviceDefault">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:theme="@android:style/Theme.DeviceDefault" />
 
         <service
             android:name=".BridgeService"
@@ -103,7 +93,7 @@
             android:exported="true"
             android:permission="com.google.android.wearable.healthservices.permission.PASSIVE_DATA_BINDING" />
 
-        <activity android:name=".WorkoutGpsActivity" android:exported="true" android:label="運動 GPS" android:launchMode="singleTop">
+        <activity android:name=".WorkoutGpsActivity" android:icon="@mipmap/launcher_workout" android:exported="true" android:label="運動 GPS" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
