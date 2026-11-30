@@ -45,7 +45,8 @@ struct FreeFace: Identifiable, Codable {
               let object=(try? JSONSerialization.jsonObject(with:Data(json.utf8))) as? [String:Any],
               let graph=object["@graph"] as? [[String:Any]],let entry=graph.first(where:{$0["@type"] as? String=="WebPage"}),
               let name=entry["name"] as? String else { return nil }
-        let words=(name+" "+(entry["description"] as? String ?? "")).lowercased()
+        let tags = captures(#"Types</span>\s*<strong>([^<]+)</strong>"#,in:html).first
+        let words=(tags ?? (name+" "+(entry["description"] as? String ?? ""))).lowercased()
         let analog=words.contains("analog"), digital=words.contains("digital")
         let kind = words.contains("hybrid") || (analog && digital) ? "混合" : analog ? "指針" : digital ? "數位" :
             words.contains("photo") ? "照片" : "其他"

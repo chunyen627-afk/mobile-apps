@@ -20,7 +20,7 @@ struct GalleryFace: Identifiable {
     ]
 }
 
-struct FaceDraft: Codable {
+struct FaceDraft: Codable, Equatable {
     var smooth: Bool
     var top: String
     var bottom: String
@@ -36,6 +36,7 @@ struct FaceDraft: Codable {
 @MainActor
 final class GallerySettings: ObservableObject {
     @Published private(set) var drafts = [String: FaceDraft]()
+    @Published private(set) var thumbnails = [String:UIImage]()
     @Published var notice = ""
     @Published private(set) var sending = false
     @Published private(set) var applied: String?
@@ -44,7 +45,22 @@ final class GallerySettings: ObservableObject {
 
     init() {
         if let data = try? Data(contentsOf:file), let saved = try? JSONDecoder().decode([String:FaceDraft].self,from:data) { drafts = saved }
+        for face in GalleryFace.all where face.mechanical {
+            thumbnails[face.id] = UIImage(contentsOfFile: Self.thumbURL(face.id).path)
+        }
         applied = UserDefaults.standard.string(forKey:"watch.gallery.applied")
+    }
+    private static func thumbURL(_ id:String) -> URL { URL.cachesDirectory.appendingPathComponent("dial-thumbnail-v1-"+id+".jpg") }
+    func fetchThumbnails(_ service:PeripheralService) async {
+        for face in GalleryFace.all where face.mechanical && thumbnails[face.id] == nil {
+            guard !Task.isCancelled, service.subscribers == 1 else {return}
+            let request=Data("{\"t\":\"face_thumbnail\",\"face\":\"\(face.id)\"}".utf8)
+            guard service.sendFace(request) else { return }
+            for _ in 0..<100 where thumbnails[face.id] == nil {
+                do { try await Task.sleep(nanoseconds:200_000_000) } catch { return }
+            }
+            if thumbnails[face.id] == nil {return}
+        }
     }
     func save(_ draft: FaceDraft, for id: String) throws {
         var next = drafts
@@ -73,6 +89,14 @@ final class GallerySettings: ObservableObject {
         } catch { notice = "手機無法儲存錶盤設定" }
     }
     func acknowledge(_ reply: [String:Any]) {
+        if reply["t"] as? String == "face_thumb" {
+            guard let key=reply["face"] as? String,GalleryFace.all.contains(where:{$0.id==key && $0.mechanical}),
+                  let base64=reply["jpeg"] as? String,base64.count<150_000,
+                  let bytes=Data(base64Encoded:base64),let img=UIImage(data:bytes),img.size.width==288,img.size.height==288 else{return}
+            thumbnails[key]=img
+            try? bytes.write(to:Self.thumbURL(key),options:.atomic)
+            return
+        }
         guard let id = ticket, (reply["request"] as? String).flatMap(UUID.init(uuidString:)) == id else { return }
         ticket = nil; sending = false
         if reply["ok"] as? Bool == true, let face = reply["face"] as? String {
@@ -85,8 +109,12 @@ final class GallerySettings: ObservableObject {
 struct WatchGallery: View {
     @ObservedObject var model: WatchLinkModel
     @ObservedObject var settings: GallerySettings
+    @ObservedObject var service:PeripheralService
     @StateObject private var resources = FreeFaceCatalogue()
     private let columns = [GridItem(.adaptive(minimum:135),spacing:12)]
+    init(model:WatchLinkModel,settings:GallerySettings,service:PeripheralService) {
+        self.model=model;self.settings=settings;self.service=service
+    }
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
@@ -98,7 +126,7 @@ struct WatchGallery: View {
                                 FaceEditor(model:model,settings:settings,face:face)
                             } label: {
                                 VStack(spacing:6) {
-                                    FacePreview(face:face,draft:settings.drafts[face.id] ?? FaceDraft(face),model:model)
+                                    FacePreview(face:face,draft:settings.drafts[face.id] ?? FaceDraft(face),model:model,art:settings.thumbnails[face.id])
                                         .frame(maxWidth:92).aspectRatio(1,contentMode:.fit)
                                     HStack { Text(face.title); if settings.applied == face.id { Image(systemName:"checkmark.circle.fill").foregroundStyle(.green) } }
                                 }.font(.subheadline.weight(.medium)).frame(maxWidth:.infinity).padding(10)
@@ -111,6 +139,7 @@ struct WatchGallery: View {
             }.padding()
         }.background(Color(.systemGroupedBackground)).navigationTitle("錶盤圖庫")
         .task { if !model.isDemo { await resources.refresh() } }
+        .task(id:service.subscribers) { if !model.isDemo {await settings.fetchThumbnails(service)} }
     }
 }
 
@@ -118,6 +147,7 @@ private struct FacePreview: View {
     let face: GalleryFace
     let draft: FaceDraft
     @ObservedObject var model: WatchLinkModel
+    let art:UIImage?
     func field(_ key:String) -> String {
         switch key {
         case "date": return Date().formatted(.dateTime.month().day())
@@ -152,6 +182,7 @@ private struct FacePreview: View {
                         c.stroke(p,with:.color(face.id=="tour3" ? .orange:.white),style:StrokeStyle(lineWidth:s*0.029,lineCap:.round))
                     }
                 }
+                if let art, face.mechanical {Image(uiImage:art).resizable().scaledToFit()}
                 if !face.mechanical { Text("10:08").font(.system(size:side*0.22,weight:.semibold,design:.rounded)).monospacedDigit() }
                 ForEach([0,1],id:\.self) { n in
                     let value=field(n == 0 ? draft.top:draft.bottom)
@@ -177,8 +208,8 @@ private struct FaceEditor: View {
     var body: some View {
         Form {
             Section {
-                FacePreview(face:face,draft:draft,model:model).frame(height:208).frame(maxWidth:.infinity)
-            } footer: { Text(face.mechanical ? "配置示意 · 手錶使用原有陀飛輪圖層" : "配置預覽 · 手錶顯示當地時間") }
+                FacePreview(face:face,draft:draft,model:model,art:settings.thumbnails[face.id]).frame(height:208).frame(maxWidth:.infinity)
+            } footer: { Text(face.mechanical && settings.thumbnails[face.id] == nil ? "配置示意 · 連錶後讀取原錶盤預覽" : "配置預覽 · 手錶顯示當地時間") }
             if face.id == "photo" {
                 Section {
                     PhotosPicker(selection:$picker,matching:.images) { Label(draft.photo == nil ? "選擇照片":"更換照片",systemImage:"photo") }
@@ -197,6 +228,9 @@ private struct FaceEditor: View {
                 if !settings.notice.isEmpty { Text(settings.notice).font(.footnote) }
             }
         }.navigationTitle(face.title)
+        .onChange(of:draft) { _, next in
+            do { try settings.save(next,for:face.id) } catch { settings.notice="手機無法儲存這款錶盤的設定" }
+        }
         .task(id:picker) {
             guard let picker else { return }
             loadingPhoto=true

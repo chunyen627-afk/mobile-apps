@@ -16,7 +16,7 @@ struct WatchLinkContentView: View {
                 VStack(spacing: 16) {
                     deviceCard
                     NavigationLink {
-                        WatchGallery(model:model,settings:model.gallery)
+                        WatchGallery(model:model,settings:model.gallery,service:service)
                     } label: {
                         HStack(spacing:14) {
                             Image(systemName:"clock.fill").font(.largeTitle).foregroundStyle(.teal)

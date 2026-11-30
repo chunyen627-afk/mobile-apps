@@ -204,7 +204,7 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     private func handle(_ message: Data, peer: UUID) {
         if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with: message)) as? [String:Any],
-           reply["t"] as? String == "face_ack" { onFaceReply?(reply); return }
+           ["face_ack","face_thumb"].contains(reply["t"] as? String ?? "") { onFaceReply?(reply); return }
         guard let parsed = WatchMessage.parse(message) else { return }
         if peers[peer] != nil {
             lastMessageUptime = ProcessInfo.processInfo.systemUptime
