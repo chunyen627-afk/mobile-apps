@@ -12,6 +12,10 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     @Published var stateText = "尚未啟動"
     @Published var subscribers = 0
+    @Published private(set) var receivedRecently = false
+    private var lastMessageUptime: TimeInterval?
+    private var lastProbeUptime: TimeInterval?
+    private var sessionGeneration = 0
     @Published var lastSync: Date?
     @Published var syncCount = 0
 
@@ -55,9 +59,40 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
         )
     }
 
+    /// Called only while the link page is visible and the phone is active.
+    func checkConnection() {
+        guard manager?.state == .poweredOn, subscribers > 0 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let age = lastMessageUptime.map { now - $0 } ?? .infinity
+        if age > 16 {
+            receivedRecently = false
+            stateText = lastProbeUptime == nil ? "正在確認手錶連線" : "等待手錶回應"
+        }
+        guard age >= 8, now - (lastProbeUptime ?? -.infinity) >= 8,
+              pending.isEmpty, cameraOutput == nil, queuedTrip == nil else { return }
+        lastProbeUptime = now
+        _ = send(Data(#"{"t":"status_probe"}"#.utf8))
+    }
+
+    private func clearSession() {
+        sessionGeneration += 1
+        for id in peers.keys { Task { @MainActor in WatchCamera.shared.disconnected(id) } }
+        pending.removeAll()
+        peers.removeAll()
+        incoming.removeAll()
+        cameraOutput = nil
+        queuedTrip = nil
+        subscribers = 0
+        tx = nil
+        lastMessageUptime = nil
+        lastProbeUptime = nil
+        receivedRecently = false
+    }
+
     // MARK: CBPeripheralManagerDelegate
 
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
+        clearSession()
         switch peripheral.state {
         case .poweredOn:
             publish(peripheral)
@@ -97,16 +132,12 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?) {
+        guard peripheral.state == .poweredOn, let tx,
+              service.characteristics?.contains(where: { $0 === tx }) == true else { return }
         if let error {
             stateText = "服務發佈失敗：\(error.localizedDescription)"
             return
         }
-        pending.removeAll()
-        peers.removeAll()
-        incoming.removeAll()
-        cameraOutput = nil
-        queuedTrip = nil
-        subscribers = 0
         stateText = "等待手錶連線"
         // 保持廣播：App 被系統終止後，這是能再被喚醒的條件之一。
         if !peripheral.isAdvertising {
@@ -115,21 +146,27 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
+        guard peripheral.state == .poweredOn, characteristic === tx else { return }
         chunkSize = max(20, central.maximumUpdateValueLength)
         peers[central.identifier] = central
         subscribers = peers.count
-        stateText = "手錶已連線"
+        stateText = "正在確認手錶連線"
         queuedTrip = latestTrip
         flush()
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
+        guard characteristic === tx else { return }
         peers.removeValue(forKey: central.identifier)
         incoming.removeValue(forKey: central.identifier)
         if cameraOutput?.peer.identifier == central.identifier { cameraOutput = nil }
         Task { @MainActor in WatchCamera.shared.disconnected(central.identifier) }
         subscribers = peers.count
         if subscribers == 0 {
+            sessionGeneration += 1
+            receivedRecently = false
+            lastMessageUptime = nil
+            lastProbeUptime = nil
             pending.removeAll()
             queuedTrip = nil
             incoming.removeAll()
@@ -157,6 +194,11 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     private func handle(_ message: Data, peer: UUID) {
         guard let parsed = WatchMessage.parse(message) else { return }
+        if peers[peer] != nil {
+            lastMessageUptime = ProcessInfo.processInfo.systemUptime
+            receivedRecently = true
+            stateText = "手錶已連線"
+        }
         if case let .camera(op, id, shot) = parsed {
             guard peers[peer] != nil else { return }
             Task { @MainActor in WatchCamera.shared.command(op, id: id, shot: shot, peer: peer, link: self) }
@@ -167,9 +209,10 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
             return
         }
         guard let provider = snapshotProvider else { return }
+        let generation = sessionGeneration
         Task { @MainActor in
             let snapshot = await provider()
-            guard self.subscribers > 0 else { return }
+            guard self.sessionGeneration == generation, self.peers[peer] != nil else { return }
             self.pending.append(contentsOf: Framing.split(snapshot.encoded(), maxChunk: self.chunkSize))
             self.flush()
             self.lastSync = Date()

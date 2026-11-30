@@ -3,6 +3,7 @@ import WatchLinkCore
 
 /// 手錶連結的主畫面：上方是裝置卡片，接著是活動、快捷功能、天氣與行事曆。
 struct WatchLinkContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var camera = WatchCamera.shared
     @ObservedObject var model: WatchLinkModel
     @ObservedObject var service: PeripheralService
@@ -43,6 +44,13 @@ struct WatchLinkContentView: View {
             .onChange(of: model.calendarEnabled) { _, _ in
                 if !model.isDemo { model.refreshEvents() }
             }
+            .task(id: scenePhase) {
+                guard scenePhase == .active, !model.isDemo else { return }
+                while !Task.isCancelled {
+                    service.checkConnection()
+                    do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+                }
+            }
             .task {
                 if !model.isDemo {
                     await model.refreshWeather()
@@ -65,7 +73,7 @@ struct WatchLinkContentView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Galaxy Watch7").font(.title3.weight(.semibold))
                 HStack(spacing: 6) {
-                    Circle().fill(connected ? Color.green : Color.orange).frame(width: 8, height: 8)
+                    Circle().fill((service.receivedRecently || model.isDemo) ? Color.green : Color.orange).frame(width: 8, height: 8)
                     Text(service.stateText).font(.subheadline).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
@@ -78,7 +86,7 @@ struct WatchLinkContentView: View {
                     Label("電量未知", systemImage: "battery.0").font(.subheadline).foregroundStyle(.secondary)
                 }
                 if let last = service.lastSync {
-                    Text("上次同步 " + last.formatted(date: .omitted, time: .shortened))
+                    Text("上次同步 " + last.formatted(date: .omitted, time: .standard))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
