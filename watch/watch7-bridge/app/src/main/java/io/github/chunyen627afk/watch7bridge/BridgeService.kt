@@ -25,6 +25,7 @@ class BridgeService : Service(), LinkListener {
     lateinit var link: LinkManager
         private set
     private lateinit var nm: NotificationManager
+    private lateinit var mapBanner: MapMessageBanner
     private lateinit var rules: AppRules
     private lateinit var media: MediaBridge
 
@@ -67,6 +68,7 @@ class BridgeService : Service(), LinkListener {
         super.onCreate()
         nm = getSystemService(NotificationManager::class.java)
         createChannels()
+        mapBanner = MapMessageBanner(this)
         tripDisplay = TripDisplay(this)
         startForeground(
             ID_LINK,
@@ -103,6 +105,7 @@ class BridgeService : Service(), LinkListener {
 
     override fun onDestroy() {
         android.util.Log.i("Watch7Bridge", "bridge service destroyed")
+        mapBanner.hide()
         tripDisplay.clear()
         steps.stop()
         findAlert.stop()
@@ -152,6 +155,7 @@ class BridgeService : Service(), LinkListener {
     }
 
     override fun onNotificationRemoved(uid: Long) {
+        mapBanner.remove(uid)
         nm.cancel(TAG_ANCS, uid.toInt())
         notifyLineView()
         if (navUids.remove(uid) && navUids.isEmpty()) nm.cancel(TAG_NAV, ID_NAV)
@@ -170,7 +174,7 @@ class BridgeService : Service(), LinkListener {
         val isLine = attrs.appId == LineMessagesActivity.LINE_APP
         val muted = rules.isQuiet(attrs.appId)
         val quiet = muted || event.silent || event.eventId == Ancs.EVENT_MODIFIED
-        val channel = when {
+        val usualChannel = when {
             muted -> CH_QUIET
             isCall -> CH_CALL
             isNav -> CH_NAV
@@ -178,6 +182,11 @@ class BridgeService : Service(), LinkListener {
             isLine -> lineAlertChannel()
             else -> CH_MESSAGE
         }
+        val isMessage = !isCall && !missedCall && (isLine || attrs.appId == "com.apple.MobileSMS")
+        val normalImportance = if (isMessage && !quiet) nm.getNotificationChannel(usualChannel)?.importance else null
+        val protectMap = normalImportance != null && normalImportance >= NotificationManager.IMPORTANCE_DEFAULT &&
+            nm.areNotificationsEnabled() && mapBanner.mapsVisible()
+        val channel = if (protectMap) CH_MAP_MESSAGE else usualChannel
         val display = if (isCall || attrs.appId == LineMessagesActivity.LINE_APP) {
             android.util.Log.d("Watch7Bridge", "preview kind=" + (if (isCall) "call" else "line") +
                 " title=" + attrs.title.isNotBlank() + " subtitle=" + attrs.subtitle.isNotBlank() +
@@ -211,7 +220,7 @@ class BridgeService : Service(), LinkListener {
             b.setContentIntent(open).setAutoCancel(false)
             if (channel == CH_LINE) b.setPriority(NotificationCompat.PRIORITY_HIGH)
         }
-        if (muted) b.setSilent(true)
+        if (muted || protectMap) b.setSilent(true)
         parseAncsDate(attrs.date)?.let { b.setWhen(it).setShowWhen(true) }
 
         if (event.hasPositive) {
@@ -234,6 +243,10 @@ class BridgeService : Service(), LinkListener {
         val notification = b.build()
         if (!isCall && !trimMirroredMessages(event.uid.toInt(), notification.`when`)) return
         nm.notify(TAG_ANCS, event.uid.toInt(), notification)
+        if (protectMap && nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
+            nm.getNotificationChannel(channel).importance != NotificationManager.IMPORTANCE_NONE) {
+            mapBanner.show(event.uid, display.heading, body)
+        }
         if (attrs.appId == LineMessagesActivity.LINE_APP) notifyLineView()
     }
 
@@ -394,6 +407,7 @@ class BridgeService : Service(), LinkListener {
         })
         ch(CH_QUIET, "iPhone 通知（靜音）", NotificationManager.IMPORTANCE_LOW)
         ch(CH_CALL, "來電", NotificationManager.IMPORTANCE_HIGH)
+        ch(CH_MAP_MESSAGE, "地圖使用中的訊息", NotificationManager.IMPORTANCE_LOW)
         ch(CH_NAV, "導航提示", NotificationManager.IMPORTANCE_HIGH)
     }
 
@@ -407,6 +421,7 @@ class BridgeService : Service(), LinkListener {
         internal const val MAX_MIRRORED_MESSAGES = 24
         internal const val TAG_ANCS = "ancs"
         private const val CH_LINK = "link"
+        private const val CH_MAP_MESSAGE = "maps_messages"
         private const val CH_LINE = "line_messages"
         private const val CH_MESSAGE = "message"
         private const val CH_QUIET = "quiet"
