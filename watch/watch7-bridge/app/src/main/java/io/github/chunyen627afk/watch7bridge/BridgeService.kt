@@ -27,6 +27,7 @@ class BridgeService : Service(), LinkListener {
     private lateinit var nm: NotificationManager
     private lateinit var mapBanner: MapMessageBanner
     private val phoneAlerts by lazy { PhoneAlertSettings(this) }
+    private lateinit var journal: ChargingJournal
     private lateinit var rules: AppRules
     private lateinit var media: MediaBridge
 
@@ -76,6 +77,8 @@ class BridgeService : Service(), LinkListener {
             linkNotification("啟動中"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
+        journal = ChargingJournal(this)
+        journal.start()
         trimMirroredMessages()
         rules = AppRules(this)
         applyNotificationFilter()
@@ -108,6 +111,7 @@ class BridgeService : Service(), LinkListener {
         android.util.Log.i("Watch7Bridge", "bridge service destroyed")
         mapBanner.hide()
         tripDisplay.clear()
+        journal.stop()
         steps.stop()
         findAlert.stop()
         link.stop()
@@ -325,6 +329,13 @@ class BridgeService : Service(), LinkListener {
     override fun onSnapshot(json: String) {
         runCatching {
             val o = org.json.JSONObject(json)
+            if (o.optString("t") == "charge_history") {
+                val request = java.util.UUID.fromString(o.getString("request")).toString()
+                val after = o.getLong("after")
+                val through = o.getLong("through")
+                if (after >= 0 && through >= after) link.sendLarge(journal.page(after, through, request).toString())
+                return
+            }
             if (o.optString("t") == "alert_settings") {
                 val request = java.util.UUID.fromString(o.getString("request"))
                 val ok = when (o.optString("action")) {
