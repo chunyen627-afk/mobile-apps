@@ -42,7 +42,7 @@ internal class MapMessageBanner(private val context: Context) {
         }
     }
 
-    fun show(messageId: Long, sender: String, body: String) {
+    fun show(messageId: Long, sender: String, body: String, seconds: Int = 3) {
         if (!Settings.canDrawOverlays(context) || !mapsVisible()) return
         val text = listOf(sender, body).filter { it.isNotBlank() }
             .joinToString(" · ") { it.replace('\n', ' ').take(160) }
@@ -78,7 +78,7 @@ internal class MapMessageBanner(private val context: Context) {
             return
         }
         caption = view
-        handler.postDelayed(close, 3000)
+        handler.postDelayed(close, seconds * 1000L)
         handler.postDelayed(checkMap, 500)
     }
 

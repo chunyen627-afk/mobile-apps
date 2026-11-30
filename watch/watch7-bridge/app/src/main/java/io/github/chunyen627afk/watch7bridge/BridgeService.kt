@@ -26,6 +26,7 @@ class BridgeService : Service(), LinkListener {
         private set
     private lateinit var nm: NotificationManager
     private lateinit var mapBanner: MapMessageBanner
+    private val phoneAlerts by lazy { PhoneAlertSettings(this) }
     private lateinit var rules: AppRules
     private lateinit var media: MediaBridge
 
@@ -172,6 +173,8 @@ class BridgeService : Service(), LinkListener {
         if (!rules.accepts(attrs.appId, isCall || missedCall)) return
         val isNav = attrs.appId in NAV_APPS
         val isLine = attrs.appId == LineMessagesActivity.LINE_APP
+        val options = phoneAlerts.options(phoneAlerts.source(attrs.appId, isCall || missedCall))
+        if (options != null && !options.getBoolean("enabled")) return
         val muted = rules.isQuiet(attrs.appId)
         val quiet = muted || event.silent || event.eventId == Ancs.EVENT_MODIFIED
         val usualChannel = when {
@@ -186,7 +189,12 @@ class BridgeService : Service(), LinkListener {
         val normalImportance = if (isMessage && !quiet) nm.getNotificationChannel(usualChannel)?.importance else null
         val protectMap = normalImportance != null && normalImportance >= NotificationManager.IMPORTANCE_DEFAULT &&
             nm.areNotificationsEnabled() && mapBanner.mapsVisible()
-        val channel = if (protectMap) CH_MAP_MESSAGE else usualChannel
+        val customQuiet = options != null && (!options.getBoolean("wake") || !options.getBoolean("vibrate"))
+        val channel = when {
+            protectMap -> CH_MAP_MESSAGE
+            customQuiet && !muted -> CH_QUIET
+            else -> usualChannel
+        }
         val display = if (isCall || attrs.appId == LineMessagesActivity.LINE_APP) {
             android.util.Log.d("Watch7Bridge", "preview kind=" + (if (isCall) "call" else "line") +
                 " title=" + attrs.title.isNotBlank() + " subtitle=" + attrs.subtitle.isNotBlank() +
@@ -196,10 +204,12 @@ class BridgeService : Service(), LinkListener {
             NotificationPreview(attrs.title.ifBlank { appLabel(attrs.appId) },
                 listOf(attrs.subtitle, attrs.message).filter { it.isNotBlank() }.joinToString("\n"))
         }
-        val body = display.body
+        val privateContent = options?.optBoolean("details", true) == false
+        val heading = if (privateContent) appLabel(attrs.appId) else display.heading
+        val body = if (privateContent) (if (isCall) "有來電" else "有新通知") else display.body
         val b = NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_link)
-            .setContentTitle(display.heading)
+            .setContentTitle(heading)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setSubText(appLabel(attrs.appId))
@@ -220,7 +230,7 @@ class BridgeService : Service(), LinkListener {
             b.setContentIntent(open).setAutoCancel(false)
             if (channel == CH_LINE) b.setPriority(NotificationCompat.PRIORITY_HIGH)
         }
-        if (muted || protectMap) b.setSilent(true)
+        if (muted || protectMap || customQuiet) b.setSilent(true)
         parseAncsDate(attrs.date)?.let { b.setWhen(it).setShowWhen(true) }
 
         if (event.hasPositive) {
@@ -245,7 +255,23 @@ class BridgeService : Service(), LinkListener {
         nm.notify(TAG_ANCS, event.uid.toInt(), notification)
         if (protectMap && nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
             nm.getNotificationChannel(channel).importance != NotificationManager.IMPORTANCE_NONE) {
-            mapBanner.show(event.uid, display.heading, body)
+            if (phoneAlerts.seconds > 0) mapBanner.show(event.uid, heading, body, phoneAlerts.seconds)
+        }
+        if (options != null && !quiet && nm.areNotificationsEnabled() &&
+            nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
+            nm.getNotificationChannel(usualChannel).importance >= NotificationManager.IMPORTANCE_DEFAULT &&
+            nm.getNotificationChannel(channel).importance != NotificationManager.IMPORTANCE_NONE) {
+            if ((customQuiet || protectMap) && options.getBoolean("vibrate")) {
+                val vibrator = getSystemService(android.os.VibratorManager::class.java).defaultVibrator
+                vibrator.vibrate(android.os.VibrationEffect.createOneShot(160, android.os.VibrationEffect.DEFAULT_AMPLITUDE),
+                    android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_NOTIFICATION))
+            }
+            if (options.getBoolean("wake") && !protectMap) {
+                val power = getSystemService(android.os.PowerManager::class.java)
+                @Suppress("DEPRECATION")
+                if (!power.isInteractive) power.newWakeLock(android.os.PowerManager.SCREEN_DIM_WAKE_LOCK or
+                    android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "watchbridge:message").acquire(2500L)
+            }
         }
         if (attrs.appId == LineMessagesActivity.LINE_APP) notifyLineView()
     }
@@ -299,6 +325,17 @@ class BridgeService : Service(), LinkListener {
     override fun onSnapshot(json: String) {
         runCatching {
             val o = org.json.JSONObject(json)
+            if (o.optString("t") == "alert_settings") {
+                val request = java.util.UUID.fromString(o.getString("request"))
+                val ok = when (o.optString("action")) {
+                    "read" -> true
+                    "save" -> o.optJSONObject("settings")?.let(phoneAlerts::save) == true
+                    else -> false
+                }
+                link.sendToPhone(org.json.JSONObject().put("t", "alert_reply").put("request", request.toString())
+                    .put("ok", ok).put("settings", phoneAlerts.snapshot()).toString())
+                return
+            }
             if (o.optString("t") == "open_watch_map") {
                 receiveWatchMap(o)
                 return
@@ -447,6 +484,14 @@ class BridgeService : Service(), LinkListener {
         if (HealthMonitor.hasPermission(this) && HealthMonitor.lastBpm > 0 && now - HealthMonitor.lastAtMs in 0..900_000) {
             status.put("bpm",HealthMonitor.lastBpm).put("bpmAtMs",HealthMonitor.lastAtMs)
         }
+        val network = getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = network.getNetworkCapabilities(network.activeNetwork)
+        status.put("network", when {
+            caps == null -> "offline"
+            !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "unverified"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            else -> "online"
+        })
         return status.toString()
     }
 

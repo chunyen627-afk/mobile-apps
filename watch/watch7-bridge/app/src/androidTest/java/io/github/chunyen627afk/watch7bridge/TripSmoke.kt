@@ -17,6 +17,7 @@ class TripSmoke : Instrumentation() {
     private var checkWorkout = false
     private var gallery = false
     private var openMaps = false
+    private var hub = false
     private var mapMessages = false
     private var checkLine = false
     override fun onCreate(arguments: Bundle?) {
@@ -24,6 +25,7 @@ class TripSmoke : Instrumentation() {
         checkWorkout = arguments?.getString("scenario") == "workout"
         openMaps = arguments?.getString("scenario") == "open_maps"
         gallery = arguments?.getString("scenario") == "gallery"
+        hub = arguments?.getString("scenario") == "hub"
         mapMessages = arguments?.getString("scenario") == "map_messages"
         checkLine = arguments?.getString("scenario") == "line"
         start()
@@ -59,6 +61,35 @@ class TripSmoke : Instrumentation() {
     }
 
     override fun onStart() {
+        if (hub) {
+            val result = Bundle()
+            try {
+                targetContext.startForegroundService(Intent(targetContext, BridgeService::class.java))
+                repeat(50) { if (BridgeService.instance == null) SystemClock.sleep(100) }
+                val bridge = checkNotNull(BridgeService.instance)
+                val settings = PhoneAlertSettings(targetContext)
+                val original = settings.snapshot()
+                fun apply(value: JSONObject) = runOnMainSync {
+                    bridge.onSnapshot(JSONObject().put("t","alert_settings").put("request",UUID.randomUUID().toString())
+                        .put("action","save").put("settings",value).toString())
+                }
+                try {
+                    val flags = JSONObject().put("enabled",true).put("wake",false).put("vibrate",false).put("details",false)
+                    val config = JSONObject().put("line",flags).put("seconds",2)
+                    apply(config)
+                    check(settings.seconds == 2 && settings.options("line")?.getBoolean("details") == false)
+                    apply(JSONObject().put("seconds",17))
+                    check(settings.seconds == 2 && settings.options("line") != null)
+                    val state = JSONObject(bridge.watchStatusJson()).getString("network")
+                    check(state in setOf("wifi","online","offline","unverified"))
+                    result.putString("result","PASS: phone rules applied, invalid update rejected atomically, network=$state")
+                } finally { apply(original); check(original.toString() == settings.snapshot().toString()) }
+                finish(Activity.RESULT_OK,result)
+            } catch (error: Throwable) {
+                result.putString("error",error.stackTraceToString()); finish(Activity.RESULT_CANCELED,result)
+            }
+            return
+        }
         if (openMaps) {
             val result=Bundle()
             try { result.putString("result",checkPhoneMaps()); finish(Activity.RESULT_OK,result) }
