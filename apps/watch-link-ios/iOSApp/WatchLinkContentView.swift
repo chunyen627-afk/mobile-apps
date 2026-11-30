@@ -15,26 +15,42 @@ struct WatchLinkContentView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     deviceCard
-                    activityCard
                     NavigationLink {
-                        WorkoutRouteView(library: model.routeLibrary)
+                        WatchGallery(model:model,settings:model.gallery)
                     } label: {
-                        Label("運動軌跡", systemImage: "map")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }.card()
-                    actionTiles
-                    Button("設定手錶相機通知") { Task { await WatchCamera.shared.setupNotifications() } }
-                    if !camera.setupText.isEmpty { Text(camera.setupText).font(.footnote) }
-                    if let message = model.contactsMessage {
-                        Text(message).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    weatherCard
-                    calendarCard
-                    WatchHealthCard(model: model, routes: model.routeLibrary).card()
-                    Text("工具箱要留在背景，手錶才要得到資料；請不要從多工畫面把它滑掉。資料只經由藍牙送到已配對的手錶，天氣來自 Open-Meteo。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                        HStack(spacing:14) {
+                            Image(systemName:"clock.fill").font(.largeTitle).foregroundStyle(.teal)
+                            VStack(alignment:.leading,spacing:4) {
+                                Text("錶盤圖庫").font(.title3.bold())
+                                Text("陀飛輪、功能與照片錶盤").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName:"chevron.right").foregroundStyle(.secondary)
+                        }.card()
+                    }.buttonStyle(.plain).accessibilityIdentifier("watch-gallery")
+                    VStack(spacing:0) {
+                        NavigationLink {
+                            ScrollView { VStack(spacing:16) {
+                                activityCard
+                                NavigationLink("運動軌跡") { WorkoutRouteView(library:model.routeLibrary) }.card()
+                                WatchHealthCard(model:model,routes:model.routeLibrary).card()
+                            }.padding() }.navigationTitle("健康與運動").background(Color(.systemGroupedBackground))
+                        } label: { hubRow("健康與運動", "figure.walk", .green) }
+                        Divider()
+                        NavigationLink {
+                            ScrollView { VStack(spacing:16) {
+                                actionTiles
+                                Button("設定手錶相機通知") { Task { await WatchCamera.shared.setupNotifications() } }
+                                if !camera.setupText.isEmpty { Text(camera.setupText).font(.footnote) }
+                                if let message=model.contactsMessage {Text(message).font(.footnote)}
+                            }.padding() }.navigationTitle("手錶工具")
+                        } label: { hubRow("手錶工具","gearshape.2",.indigo) }
+                        Divider()
+                        NavigationLink {
+                            ScrollView { VStack(spacing:16){weatherCard; calendarCard}.padding() }
+                                .navigationTitle("天氣與行事曆").background(Color(.systemGroupedBackground))
+                        } label: { hubRow("天氣與行事曆","cloud.sun",.orange) }
+                    }.buttonStyle(.plain).card()
                 }
                 .padding(16)
             }
@@ -58,6 +74,12 @@ struct WatchLinkContentView: View {
                 }
             }
         }
+    }
+
+    private func hubRow(_ title:String,_ symbol:String,_ tint:Color) -> some View {
+        HStack(spacing:12) { Image(systemName:symbol).foregroundStyle(tint).frame(width:28)
+            Text(title); Spacer(); Image(systemName:"chevron.right").font(.footnote).foregroundStyle(.secondary)
+        }.padding(.vertical,13).contentShape(Rectangle())
     }
 
     // MARK: 裝置卡片

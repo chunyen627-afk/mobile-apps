@@ -31,6 +31,7 @@ struct Place: Identifiable, Equatable {
 final class WatchLinkModel: ObservableObject {
     /// 給捷徑使用：目前執行中的手錶連結。
     static weak var shared: WatchLinkModel?
+    let gallery = GallerySettings()
     let service = PeripheralService()
     lazy var trip = TripController(service: service)
     lazy var appleTrip = AppleTripController(service: service)
@@ -88,6 +89,9 @@ final class WatchLinkModel: ObservableObject {
             Task {
                 do { health = try await healthFile.load() }
                 catch { healthError = "無法讀取手機上的健康紀錄" }
+            }
+            service.onFaceReply = { [weak self] reply in
+                Task { @MainActor in self?.gallery.acknowledge(reply) }
             }
             service.start()
         }

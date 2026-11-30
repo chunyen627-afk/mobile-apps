@@ -1,0 +1,221 @@
+import SwiftUI
+import PhotosUI
+import ImageIO
+
+struct GalleryFace: Identifiable {
+    let id: String
+    let title: String
+    let color: Color
+    var mechanical: Bool { id.hasPrefix("tour") }
+    static let all: [Self] = [
+        .init(id:"tour0",title:"煙燻藍格紋",color:Color(red:0.17,green:0.28,blue:0.36)),
+        .init(id:"tour1",title:"煙燻酒紅",color:Color(red:0.44,green:0.14,blue:0.20)),
+        .init(id:"tour2",title:"煙燻藍綠",color:Color(red:0.10,green:0.37,blue:0.38)),
+        .init(id:"tour3",title:"灰面象牙圈",color:Color(white:0.53)),
+        .init(id:"tour4",title:"噴砂藍",color:Color(red:0.20,green:0.38,blue:0.53)),
+        .init(id:"tour5",title:"藍色格紋",color:Color(red:0.15,green:0.26,blue:0.48)),
+        .init(id:"day",title:"日常數位",color:Color(red:0.08,green:0.23,blue:0.24)),
+        .init(id:"sport",title:"運動數位",color:Color(red:0.15,green:0.19,blue:0.09)),
+        .init(id:"photo",title:"我的照片",color:.indigo)
+    ]
+}
+
+struct FaceDraft: Codable {
+    var smooth: Bool
+    var top: String
+    var bottom: String
+    var photo: Data?
+    static let fields = [("none","不顯示"),("date","日期"),("battery","手錶電量"),("steps","今日步數"),("weather","天氣")]
+    init(_ face: GalleryFace) {
+        smooth = face.mechanical
+        top = face.mechanical ? "none" : "date"
+        bottom = face.mechanical ? "none" : face.id == "sport" ? "steps" : "battery"
+    }
+}
+
+@MainActor
+final class GallerySettings: ObservableObject {
+    @Published private(set) var drafts = [String: FaceDraft]()
+    @Published var notice = ""
+    @Published private(set) var sending = false
+    @Published private(set) var applied: String?
+    private var ticket: UUID?
+    private let file = URL.applicationSupportDirectory.appendingPathComponent("watch-face-drafts.json")
+
+    init() {
+        if let data = try? Data(contentsOf:file), let saved = try? JSONDecoder().decode([String:FaceDraft].self,from:data) { drafts = saved }
+        applied = UserDefaults.standard.string(forKey:"watch.gallery.applied")
+    }
+    func save(_ draft: FaceDraft, for id: String) throws {
+        var next = drafts
+        next[id] = draft
+        try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONEncoder().encode(next).write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+        drafts = next
+    }
+    func apply(_ draft: FaceDraft, face: GalleryFace, service: PeripheralService) {
+        guard !sending else { return }
+        do {
+            try save(draft,for:face.id)
+            let id = UUID()
+            var object: [String:Any] = ["t":"face_apply","request":id.uuidString,"face":face.id,"smooth":draft.smooth,"top":draft.top,"bottom":draft.bottom]
+            if face.id == "photo" {
+                guard let photo = draft.photo else { notice = "請先選一張照片"; return }
+                object["photo"] = photo.base64EncodedString()
+            }
+            let data = try JSONSerialization.data(withJSONObject:object)
+            guard service.sendFace(data) else { notice = "設定已儲存。請確認手錶已連線，等傳輸完成後再套用。"; return }
+            ticket = id; sending = true; notice = "已送出，等待手錶確認…"
+            Task {
+                try? await Task.sleep(nanoseconds:60_000_000_000)
+                if ticket == id { ticket = nil; sending = false; notice = "尚未收到手錶確認，可以重新套用。" }
+            }
+        } catch { notice = "手機無法儲存錶盤設定" }
+    }
+    func acknowledge(_ reply: [String:Any]) {
+        guard let id = ticket, (reply["request"] as? String).flatMap(UUID.init(uuidString:)) == id else { return }
+        ticket = nil; sending = false
+        if reply["ok"] as? Bool == true, let face = reply["face"] as? String {
+            applied = face; UserDefaults.standard.set(face,forKey:"watch.gallery.applied")
+            notice = "手錶已儲存這款錶盤設定"
+        } else { notice = "手錶未能套用，請確認已更新手錶橋接和錶盤。" }
+    }
+}
+
+struct WatchGallery: View {
+    @ObservedObject var model: WatchLinkModel
+    @ObservedObject var settings: GallerySettings
+    @StateObject private var resources = FreeFaceCatalogue()
+    private let columns = [GridItem(.adaptive(minimum:135),spacing:12)]
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:18) {
+                ForEach(["陀飛輪","功能與照片"],id:\.self) { category in
+                    Text(category).font(.headline)
+                    LazyVGrid(columns:columns,spacing:12) {
+                        ForEach(GalleryFace.all.filter { $0.mechanical == (category == "陀飛輪") }) { face in
+                            NavigationLink {
+                                FaceEditor(model:model,settings:settings,face:face)
+                            } label: {
+                                VStack(spacing:6) {
+                                    FacePreview(face:face,draft:settings.drafts[face.id] ?? FaceDraft(face),model:model)
+                                        .frame(maxWidth:92).aspectRatio(1,contentMode:.fit)
+                                    HStack { Text(face.title); if settings.applied == face.id { Image(systemName:"checkmark.circle.fill").foregroundStyle(.green) } }
+                                }.font(.subheadline.weight(.medium)).frame(maxWidth:.infinity).padding(10)
+                                    .background(.background,in:RoundedRectangle(cornerRadius:14))
+                            }.buttonStyle(.plain).accessibilityIdentifier("gallery-"+face.id)
+                        }
+                    }
+                }
+                NavigationLink { FreeFaceList(catalogue:resources) } label: { Label("免費錶盤資源",systemImage:"square.and.arrow.down") }
+            }.padding()
+        }.background(Color(.systemGroupedBackground)).navigationTitle("錶盤圖庫")
+        .task { if !model.isDemo { await resources.refresh() } }
+    }
+}
+
+private struct FacePreview: View {
+    let face: GalleryFace
+    let draft: FaceDraft
+    @ObservedObject var model: WatchLinkModel
+    func field(_ key:String) -> String {
+        switch key {
+        case "date": return Date().formatted(.dateTime.month().day())
+        case "steps": return "\(model.todaySteps) 步"
+        case "battery": return (model.watchStatus?.battery).flatMap { $0 >= 0 ? "\($0)%" : nil } ?? "電量 —"
+        case "weather": return model.weather.map { "\(Int($0.tempC.rounded()))°" } ?? "天氣 —"
+        default: return ""
+        }
+    }
+    var body: some View {
+        GeometryReader { g in
+            let side = min(g.size.width,g.size.height)
+            ZStack {
+                Circle().fill(face.color.gradient)
+                if face.id == "photo", let data=draft.photo, let image=UIImage(data:data) {
+                    Image(uiImage:image).resizable().scaledToFill().frame(width:side,height:side).clipped()
+                    Color.black.opacity(0.25)
+                }
+                Canvas { c,size in
+                    let s=min(size.width,size.height), center=CGPoint(x:s/2,y:s/2)
+                    for i in 0..<60 where face.mechanical || i % 5 == 0 {
+                        let a=Double(i)*Double.pi/30
+                        let r=s*(i%5 == 0 ? 0.411 : 0.449)
+                        var p=Path();p.move(to:CGPoint(x:center.x+sin(a)*r,y:center.y-cos(a)*r))
+                        p.addLine(to:CGPoint(x:center.x+sin(a)*s*0.465,y:center.y-cos(a)*s*0.465))
+                        c.stroke(p,with:.color(.white.opacity(i%5==0 ? 0.9 : 0.45)),lineWidth:max(1,s*(i%5==0 ? 0.011:0.003)))
+                    }
+                    if face.mechanical {
+                        let ring=CGRect(x:s*0.375,y:s*0.59,width:s*0.25,height:s*0.25)
+                        c.fill(Path(ellipseIn:ring),with:.color(.black.opacity(0.8)));c.stroke(Path(ellipseIn:ring.insetBy(dx:s*0.025,dy:s*0.025)),with:.color(.gray),lineWidth:s*0.013)
+                        var p=Path();p.move(to:CGPoint(x:s*0.27,y:s*0.34));p.addLine(to:center);p.addLine(to:CGPoint(x:s*0.80,y:s*0.30))
+                        c.stroke(p,with:.color(face.id=="tour3" ? .orange:.white),style:StrokeStyle(lineWidth:s*0.029,lineCap:.round))
+                    }
+                }
+                if !face.mechanical { Text("10:08").font(.system(size:side*0.22,weight:.semibold,design:.rounded)).monospacedDigit() }
+                ForEach([0,1],id:\.self) { n in
+                    let value=field(n == 0 ? draft.top:draft.bottom)
+                    if !value.isEmpty { Text(value).font(.system(size:side*0.06,weight:.semibold)).padding(.horizontal,side*0.025)
+                        .background(.black.opacity(0.65),in:Capsule()).position(x:side/2,y:side*(n == 0 ? 0.27:0.81)) }
+                }
+            }.foregroundStyle(.white).frame(width:side,height:side).clipShape(Circle()).frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.aspectRatio(1,contentMode:.fit).accessibilityHidden(true)
+    }
+}
+
+private struct FaceEditor: View {
+    @ObservedObject var model: WatchLinkModel
+    @ObservedObject var settings: GallerySettings
+    let face:GalleryFace
+    @State private var draft: FaceDraft
+    @State private var picker: PhotosPickerItem?
+    @State private var loadingPhoto=false
+    init(model:WatchLinkModel,settings:GallerySettings,face:GalleryFace) {
+        self.model=model; self.settings=settings; self.face=face
+        _draft=State(initialValue:settings.drafts[face.id] ?? FaceDraft(face))
+    }
+    var body: some View {
+        Form {
+            Section {
+                FacePreview(face:face,draft:draft,model:model).frame(height:208).frame(maxWidth:.infinity)
+            } footer: { Text(face.mechanical ? "配置示意 · 手錶使用原有陀飛輪圖層" : "配置預覽 · 手錶顯示當地時間") }
+            if face.id == "photo" {
+                Section {
+                    PhotosPicker(selection:$picker,matching:.images) { Label(draft.photo == nil ? "選擇照片":"更換照片",systemImage:"photo") }
+                    if loadingPhoto { ProgressView() }
+                } footer: { Text("照片會置中裁成圓形，透過藍牙傳到手錶。") }
+            }
+            Section("顯示資訊") {
+                fieldPicker("上方欄位",selection:$draft.top)
+                fieldPicker("下方欄位",selection:$draft.bottom)
+            }
+            Section { Toggle("自動啟動流暢版",isOn:$draft.smooth) }
+                footer:{ Text("只套用到這一款。關閉後，抬腕時使用原生錶面。") }
+            Section {
+                Button("套用到手錶") { settings.apply(draft,face:face,service:model.service) }
+                    .disabled(settings.sending || loadingPhoto || (face.id == "photo" && draft.photo == nil))
+                if !settings.notice.isEmpty { Text(settings.notice).font(.footnote) }
+            }
+        }.navigationTitle(face.title)
+        .task(id:picker) {
+            guard let picker else { return }
+            loadingPhoto=true
+            defer { if !Task.isCancelled { loadingPhoto=false } }
+            do {
+                guard let bytes=try await picker.loadTransferable(type:Data.self),
+                      let src=CGImageSourceCreateWithData(bytes as CFData,nil),
+                      let cg=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,
+                        kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:1200] as CFDictionary) else { throw CocoaError(.fileReadCorruptFile) }
+                let minSide=min(cg.width,cg.height)
+                guard let square=cg.cropping(to:CGRect(x:(cg.width-minSide)/2,y:(cg.height-minSide)/2,width:minSide,height:minSide)) else { throw CocoaError(.fileReadCorruptFile) }
+                let format=UIGraphicsImageRendererFormat(); format.scale=1;format.opaque=true
+                let photo=UIGraphicsImageRenderer(size:CGSize(width:480,height:480),format:format).image { _ in UIImage(cgImage:square).draw(in:CGRect(x:0,y:0,width:480,height:480)) }
+                guard let jpeg=[0.80,0.64,0.46,0.30].compactMap({ photo.jpegData(compressionQuality:$0) }).first(where:{ $0.count <= 96_000 }) else { throw CocoaError(.fileWriteOutOfSpace) }
+                if !Task.isCancelled { draft.photo=jpeg;settings.notice="" }
+            } catch { if !Task.isCancelled { settings.notice="無法讀取這張照片，請重新選擇。" } }
+        }
+    }
+    private func fieldPicker(_ label:String,selection:Binding<String>) -> some View {
+        Picker(label,selection:selection) { ForEach(FaceDraft.fields,id:\.0) { item in Text(item.1).tag(item.0) } }
+    }
+}

@@ -50,6 +50,16 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
         return true
     }
 
+    var onFaceReply: (([String:Any]) -> Void)?
+
+    func sendFace(_ data: Data) -> Bool {
+        guard peers.count == 1, let peer = peers.values.first, cameraOutput == nil,
+              pending.isEmpty, queuedTrip == nil else { return false }
+        cameraOutput = (peer, Framing.split(data, maxChunk: max(20,peer.maximumUpdateValueLength))[...])
+        flush()
+        return true
+    }
+
     func start() {
         guard manager == nil else { return }
         manager = CBPeripheralManager(
@@ -193,6 +203,8 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     // MARK: 訊息
 
     private func handle(_ message: Data, peer: UUID) {
+        if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with: message)) as? [String:Any],
+           reply["t"] as? String == "face_ack" { onFaceReply?(reply); return }
         guard let parsed = WatchMessage.parse(message) else { return }
         if peers[peer] != nil {
             lastMessageUptime = ProcessInfo.processInfo.systemUptime

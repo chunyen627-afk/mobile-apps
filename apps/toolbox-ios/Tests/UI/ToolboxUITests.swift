@@ -91,15 +91,19 @@ final class ToolboxUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(albumStart.waitForExistence(timeout: 60))
         tab("手錶連結").tap()
-        let steps = app.descendants(matching: .any).matching(identifier: "watch-steps").firstMatch
-        XCTAssertTrue(steps.waitForExistence(timeout: 15), "activity card missing")
+        let battery = element("watch-battery")
+        XCTAssertTrue(battery.waitForExistence(timeout: 15) && battery.label.contains("76%"))
         snapshot("09-toolbox-watch-dashboard")
-        XCTAssertTrue(steps.label.replacingOccurrences(of: ",", with: "").contains("5230"), "demo steps not shown: \(steps.label)")
-        let battery = app.descendants(matching: .any).matching(identifier: "watch-battery").firstMatch
-        XCTAssertTrue(battery.exists && battery.label.contains("76%"), "demo watch battery not shown")
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "find-watch").firstMatch.exists, "find watch tile missing")
-        app.swipeUp()
+        element("watch-gallery").tap()
+        element("gallery-tour0").tap()
+        XCTAssertTrue(app.switches["自動啟動流暢版"].waitForExistence(timeout:10))
+        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["健康與運動"].tap()
+        let steps = element("watch-steps")
+        XCTAssertTrue(steps.waitForExistence(timeout:10) && steps.label.replacingOccurrences(of:",",with:"").contains("5230"))
         snapshot("10-toolbox-watch-dashboard-lower")
+
     }
 
     func test02SwitchingKeepsEachToolsScreen() throws {
