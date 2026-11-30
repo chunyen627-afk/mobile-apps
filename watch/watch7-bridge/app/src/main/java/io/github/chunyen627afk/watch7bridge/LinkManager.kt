@@ -87,7 +87,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     private var probing = false
     private var healStage = 0
     private var lastProbeAt = 0L
-    private var nextHealAt = 0L
+    private val toolboxRetry = ToolboxRetry()
     private var heldVoice: ByteArray? = null
     private var heldVoiceAt = 0L
     private val companionIn = Reassembler()
@@ -96,7 +96,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
 
     private sealed class Op {
         class Notify(val ch: BluetoothGattCharacteristic) : Op()
-        class Write(val ch: BluetoothGattCharacteristic, val value: ByteArray) : Op()
+        class Write(val ch: BluetoothGattCharacteristic, val value: ByteArray, val syncRequest: Boolean = false) : Op()
         class Read(val ch: BluetoothGattCharacteristic) : Op()
         object Mtu : Op()
         class Voice(val ch: BluetoothGattCharacteristic, val value: ByteArray) : Op()
@@ -254,15 +254,10 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         val rx = companionRx ?: return
         statusProvider?.invoke()?.let { sendToPhone(it) }
         extraProvider?.invoke()?.let { sendLarge(it) }
-        for (chunk in Framing.split(SYNC_REQUEST, COMPANION_CHUNK)) enqueue(Op.Write(rx, chunk))
+        val chunks = Framing.split(SYNC_REQUEST, COMPANION_CHUNK)
+        chunks.forEachIndexed { index, packet -> enqueue(Op.Write(rx, packet, syncRequest = index == chunks.lastIndex)) }
         workoutProvider?.invoke()?.let { sendLarge(it) }
-        val now = SystemClock.elapsedRealtime()
-        lastProbeAt = now
-        if (healStage > 2 && now > nextHealAt) healStage = 0
-        if (!probing) {
-            probing = true
-            main.postDelayed(replyTimeout, REPLY_LIMIT_MS)
-        }
+        lastProbeAt = SystemClock.elapsedRealtime()
     }
 
     /** 確認 iPhone 端 App 還在聽；距離上次確認不到 [minGapMs] 就不重複。 */
@@ -291,12 +286,33 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
             else -> {
                 Log.w(TAG, "phone app not answering, giving up for now")
                 heldVoice = null
-                nextHealAt = SystemClock.elapsedRealtime() + HEAL_RETRY_MS
+                scheduleToolboxRetry()
             }
         }
     }
 
+    private val retryToolbox = object : Runnable {
+        override fun run() {
+            if (!started || state != LinkState.READY) return
+            val readingNotification = pendingEvents.isNotEmpty() && SystemClock.elapsedRealtime() - stateSince < SETUP_LIMIT_MS
+            if (opBusy || ops.isNotEmpty() || readingNotification) {
+                main.postDelayed(this, OP_TIMEOUT_MS)
+                return
+            }
+            toolboxRetry.attempted()
+            healStage = 0
+            Log.i(TAG, "automatically rediscovering toolbox")
+            rediscoverPhone()
+        }
+    }
+
+    private fun scheduleToolboxRetry() {
+        if (!main.hasCallbacks(retryToolbox)) main.postDelayed(retryToolbox, toolboxRetry.delayMs)
+    }
+
     private fun phoneAlive() {
+        main.removeCallbacks(retryToolbox)
+        toolboxRetry.reset()
         if (probing) {
             probing = false
             main.removeCallbacks(replyTimeout)
@@ -310,7 +326,10 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
 
     private val periodicSync = object : Runnable {
         override fun run() {
-            if (state == LinkState.READY) requestSync()
+            if (state == LinkState.READY) {
+                if (controlPoint == null && !opBusy && ops.isEmpty()) gatt?.discoverServices()
+                requestSync()
+            }
             if (started) main.postDelayed(this, SYNC_INTERVAL_MS)
         }
     }
@@ -422,6 +441,10 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     }
 
     private fun closeGatt() {
+        main.removeCallbacks(retryToolbox)
+        main.removeCallbacks(replyTimeout)
+        probing = false
+        if (companionRx != null) listener.onCompanion(false)
         waitingForFreshServices = false
         main.removeCallbacks(opTimeout)
         main.removeCallbacks(connectTimeout)
@@ -570,7 +593,7 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
                 if (mtuProbe) {
                     mtuProbe = false
                     opDone()
-                } else if (!waitingForFreshServices) {
+                } else if (!waitingForFreshServices && (state != LinkState.READY || companionRx == null)) {
                     g.discoverServices()
                 }
             }
@@ -623,20 +646,26 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
 
     private fun onDiscovered(g: BluetoothGatt) {
         val ancs = g.getService(ANCS_SERVICE)
-        if (ancs == null) {
-            // ANCS 不保證隨時存在；等一下再探索，幾次都沒有就交給看門狗
+        val companion = g.getService(COMPANION_SERVICE)
+        val tx = companion?.getCharacteristic(COMPANION_TX)
+        val rx = companion?.getCharacteristic(COMPANION_RX)
+        if (ancs == null && (rx == null || tx == null)) {
+            // 兩個服務可能稍晚才出現。仍然缺席時重建連線並重新取得服務清單。
             if (discoverRetries++ < MAX_DISCOVER_RETRIES) {
                 main.postDelayed({ if (g === gatt) g.discoverServices() }, 3000)
             } else {
-                setState(LinkState.DISCOVERING, "iPhone 尚未提供通知服務")
+                Log.i(TAG, "phone services missing; scheduling fresh discovery")
+                refreshBeforeDiscovery = true
+                closeGatt()
+                scheduleReconnect()
             }
             return
         }
         ops.clear()
         opBusy = false
-        controlPoint = ancs.getCharacteristic(ANCS_CONTROL_POINT)
-        ancs.getCharacteristic(ANCS_DATA_SOURCE)?.let { enqueue(Op.Notify(it)) }
-        ancs.getCharacteristic(ANCS_NOTIFICATION_SOURCE)?.let { enqueue(Op.Notify(it)) }
+        controlPoint = ancs?.getCharacteristic(ANCS_CONTROL_POINT)
+        ancs?.getCharacteristic(ANCS_DATA_SOURCE)?.let { enqueue(Op.Notify(it)) }
+        ancs?.getCharacteristic(ANCS_NOTIFICATION_SOURCE)?.let { enqueue(Op.Notify(it)) }
 
         g.getService(BATTERY_SERVICE)?.getCharacteristic(BATTERY_LEVEL)?.let {
             enqueue(Op.Read(it))
@@ -651,14 +680,13 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
                 enqueue(Op.Write(eu, Ams.buildSubscribe(Ams.ENTITY_QUEUE, Ams.QUEUE_INDEX, Ams.QUEUE_COUNT)))
             }
         }
-        val companion = g.getService(COMPANION_SERVICE)
-        companionRx = companion?.getCharacteristic(COMPANION_RX)
+        companionRx = if (tx == null) null else rx
         companionIn.reset()
-        companion?.getCharacteristic(COMPANION_TX)?.let { enqueue(Op.Notify(it)) }
+        tx?.let { enqueue(Op.Notify(it)) }
         listener.onCompanion(companionRx != null)
         directAttempts = 0
-        setState(LinkState.READY, "已連線")
-        requestSync()
+        setState(LinkState.READY, if (ancs == null) "工具箱可連線，等待通知服務" else "已連線")
+        if (companionRx == null) scheduleToolboxRetry() else requestSync()
     }
 
     private fun onValue(uuid: UUID, value: ByteArray) {
@@ -686,7 +714,10 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
             }
             BATTERY_LEVEL -> if (value.isNotEmpty()) listener.onBattery(value[0].toInt() and 0xFF)
             AMS_ENTITY_UPDATE -> Ams.parseUpdate(value)?.let { listener.onMedia(it) }
-            COMPANION_TX -> { phoneAlive(); companionIn.feed(value)?.let { listener.onSnapshot(String(it, Charsets.UTF_8)) } }
+            COMPANION_TX -> {
+                phoneAlive()
+                companionIn.feed(value)?.let { listener.onSnapshot(String(it, Charsets.UTF_8)) }
+            }
         }
     }
 
@@ -739,6 +770,10 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
                     false
                 }
             }
+            if (op is Op.Write && op.syncRequest && !probing) {
+                probing = true
+                main.postDelayed(replyTimeout, REPLY_LIMIT_MS)
+            }
             if (ok) {
                 opBusy = true
                 main.postDelayed(opTimeout, OP_TIMEOUT_MS)
@@ -749,6 +784,9 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
     companion object {
         private const val TAG = "Watch7Bridge"
         private const val KEY_ADDRESS = "bonded_address"
+
+        fun isLinkedPhone(context: Context, device: BluetoothDevice): Boolean =
+            device.address == context.getSharedPreferences("link", Context.MODE_PRIVATE).getString(KEY_ADDRESS, null)
         private const val MAX_DIRECT_ATTEMPTS = 8
         private const val MAX_DISCOVER_RETRIES = 3
         private const val REQUESTED_MTU = 247
@@ -759,7 +797,6 @@ class LinkManager(private val ctx: Context, private val listener: LinkListener) 
         private const val SETUP_LIMIT_MS = 90_000L
         private const val OP_TIMEOUT_MS = 5_000L
         private const val REPLY_LIMIT_MS = 6_000L
-        private const val HEAL_RETRY_MS = 10 * 60_000L
         private const val HELD_VOICE_MS = 20_000L
         private const val SCREEN_PROBE_GAP_MS = 5 * 60_000L
         private const val SYNC_INTERVAL_MS = 30 * 60_000L

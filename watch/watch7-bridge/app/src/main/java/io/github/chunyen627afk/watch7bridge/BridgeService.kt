@@ -90,6 +90,7 @@ class BridgeService : Service(), LinkListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) android.util.Log.i("Watch7Bridge", "system restarted sticky bridge")
         when (intent?.action) {
             ACTION_ANCS -> link.performAction(
                 intent.getLongExtra(EXTRA_UID, 0),
@@ -101,6 +102,7 @@ class BridgeService : Service(), LinkListener {
     }
 
     override fun onDestroy() {
+        android.util.Log.i("Watch7Bridge", "bridge service destroyed")
         tripDisplay.clear()
         steps.stop()
         findAlert.stop()
@@ -284,6 +286,10 @@ class BridgeService : Service(), LinkListener {
     override fun onSnapshot(json: String) {
         runCatching {
             val o = org.json.JSONObject(json)
+            if (o.optString("t") == "status_probe") {
+                link.sendToPhone(watchStatusJson())
+                return
+            }
             if (o.optString("t") == "navigation") { tripDisplay.receive(o); return }
             if (o.optString("t") == "camera") { PhoneCameraActivity.deliver(o); return }
             if (o.optString("t") == "workout_route_ack") {

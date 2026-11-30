@@ -183,10 +183,12 @@ class MainActivity : Activity() {
             if (s.battery >= 0) append("iPhone 電量 ${s.battery}%\n")
             if (s.steps.today >= 0) append("今日 ${s.steps.today} 步\n")
             if (s.contactsText.isNotBlank()) append(s.contactsText + "\n")
-            if (last > 0) append("上次連線 " + SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date(last)))
+            val clock = SimpleDateFormat("MM/dd HH:mm:ss", Locale.TAIWAN)
+            if (last > 0) append("藍牙服務上次連線 " + clock.format(Date(last)))
+            if (s.lastSnapshotAt > 0) append("\n工具箱上次更新 " + clock.format(Date(s.lastSnapshotAt)))
         }
         companion.text = when {
-            !s.companionAvailable -> "尚未連上工具箱。請在 iPhone 開啟「手錶連結」，再點下方同步。"
+            !s.companionAvailable -> "尚未連上工具箱。手錶會自動重試；也可在 iPhone 開啟「手錶連結」。"
             s.weatherText.isBlank() && s.eventText.isBlank() -> "尚未收到天氣與行程"
             else -> listOf(s.weatherText, s.eventText).filter { it.isNotBlank() }.joinToString("\n")
         }
