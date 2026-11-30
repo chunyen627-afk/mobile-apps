@@ -15,17 +15,25 @@ import java.util.UUID
 /** 測試 APK 才有此入口，傳送模擬的 iPhone 訊息給正式的解碼與畫面處理。 */
 class TripSmoke : Instrumentation() {
     private var checkWorkout = false
+    private var gallery = false
     private var mapMessages = false
     private var checkLine = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         checkWorkout = arguments?.getString("scenario") == "workout"
+        gallery = arguments?.getString("scenario") == "gallery"
         mapMessages = arguments?.getString("scenario") == "map_messages"
         checkLine = arguments?.getString("scenario") == "line"
         start()
     }
 
     override fun onStart() {
+        if (gallery) {
+            val results=Bundle()
+            try { checkGallery(); results.putString("result","PASS: 9 profiles, BLE framing, 6 actual artwork previews, fields, photo pixels and smooth flags"); finish(Activity.RESULT_OK,results) }
+            catch(error:Throwable){ results.putString("error",error.stackTraceToString()); finish(Activity.RESULT_CANCELED,results) }
+            return
+        }
         if (mapMessages) {
             val results = Bundle()
             try {

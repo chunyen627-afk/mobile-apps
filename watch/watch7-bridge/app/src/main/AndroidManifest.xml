@@ -104,6 +104,14 @@
             android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter><action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" /></intent-filter>
         </service>
+        <provider android:name=".GalleryProvider" android:authorities="io.github.chunyen627afk.watch7bridge.gallery" android:exported="true" />
+        <service android:name=".GalleryComplication" android:label="工具箱錶盤" android:exported="true"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter><action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" /></intent-filter>
+            <meta-data android:name="android.support.wearable.complications.SUPPORTED_TYPES" android:value="LONG_TEXT" />
+            <meta-data android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS" android:value="300" />
+            <meta-data android:name="android.support.wearable.complications.SAFE_WATCH_FACES" android:value="tw.royaloak.tourbillon" />
+        </service>
         <service android:name=".PhoneBatteryComplication" android:exported="true" android:label="iPhone 電量"
             android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
             <intent-filter><action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" /></intent-filter>

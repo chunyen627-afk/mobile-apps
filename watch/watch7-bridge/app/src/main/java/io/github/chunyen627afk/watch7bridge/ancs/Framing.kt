@@ -26,11 +26,11 @@ object Framing {
 }
 
 class Reassembler {
-    private var buffer = ByteArray(0)
+    private val buffer = java.io.ByteArrayOutputStream()
     private var active = false
 
     fun reset() {
-        buffer = ByteArray(0)
+        buffer.reset()
         active = false
     }
 
@@ -38,15 +38,16 @@ class Reassembler {
         if (chunk.isEmpty()) return null
         val flags = chunk[0].toInt() and 0xFF
         if (flags and Framing.FLAG_START != 0) {
-            buffer = ByteArray(0)
+            buffer.reset()
             active = true
         }
         if (!active) return null
-        buffer += chunk.copyOfRange(1, chunk.size)
+        if (buffer.size() + chunk.size - 1 > 1_048_576) { reset(); return null }
+        buffer.write(chunk, 1, chunk.size - 1)
         if (flags and Framing.FLAG_END != 0) {
             active = false
-            val message = buffer
-            buffer = ByteArray(0)
+            val message = buffer.toByteArray()
+            buffer.reset()
             return message
         }
         return null

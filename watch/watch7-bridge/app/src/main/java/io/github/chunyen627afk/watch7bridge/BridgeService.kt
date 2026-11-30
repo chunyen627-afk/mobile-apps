@@ -299,6 +299,23 @@ class BridgeService : Service(), LinkListener {
     override fun onSnapshot(json: String) {
         runCatching {
             val o = org.json.JSONObject(json)
+            if (o.optString("t") == "face_thumbnail") {
+                val face=o.optString("face")
+                if (!face.matches(Regex("tour[0-5]"))) return
+                val uri=android.net.Uri.parse("content://io.github.chunyen627afk.watchdisplay.maps")
+                val jpeg=contentResolver.call(uri,"faceThumbnail",face,null)?.getByteArray("jpeg") ?: return
+                val reply=org.json.JSONObject().put("t","face_thumb").put("face",face)
+                    .put("jpeg",android.util.Base64.encodeToString(jpeg,android.util.Base64.NO_WRAP))
+                link.sendLarge(reply.toString())
+                return
+            }
+            if (o.optString("t") == "face_apply") {
+                val ok = runCatching { GalleryFace.apply(this,o) }.getOrDefault(false)
+                val ack = org.json.JSONObject().put("t","face_ack").put("request",o.optString("request"))
+                    .put("face",o.optString("face")).put("ok",ok)
+                link.sendToPhone(ack.toString())
+                return
+            }
             if (o.optString("t") == "status_probe") {
                 link.sendToPhone(watchStatusJson())
                 return
