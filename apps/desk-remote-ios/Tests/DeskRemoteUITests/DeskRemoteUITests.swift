@@ -939,7 +939,7 @@ final class DeskRemoteUITests: XCTestCase {
             // log tail tells whether the rows came at all or the view stopped short of them.
             let replies = app.descendants(matching: .any).matching(identifier: "bubble-reply").allElementsBoundByIndex
             let users = app.descendants(matching: .any).matching(identifier: "bubble-user").allElementsBoundByIndex
-            let shown = (replies + users).filter(\.isHittable).map { String($0.label.prefix(24)) }
+            let shown = (replies + users).filter { self.onScreen($0) }.map { String($0.label.prefix(24)) }
             let events = ask(helper, "\(path)/events?after=0")?["events"] as? [[String: Any]] ?? []
             snapshot("39-stuck")
             let texts = app.staticTexts.allElementsBoundByIndex.prefix(12).map { String($0.label.prefix(16)) }
@@ -950,7 +950,14 @@ final class DeskRemoteUITests: XCTestCase {
                     + "error \(said(element("chat-error"))), "
                     + "helper has \(events.count) events, last: \(String((events.last?["text"] as? String ?? "").prefix(30)))")
         }
-        let landed = poll(timeout: 4) { newest.isHittable }
+        // The last reply is static text. Check its visible frame after layout settles.
+        // XCTest can throw when sampling a text activation point during scrolling.
+        let input = element("chat-input")
+        let landed = poll(timeout: 8) {
+            guard self.onScreen(newest), let reply = self.look(newest)?.frame,
+                  let composer = self.look(input)?.frame else { return false }
+            return !reply.isEmpty && reply.maxY <= composer.minY && !self.element("chat-landing").exists
+        }
         snapshot("39-newest-after-huge")
         XCTAssertTrue(landed, "it did not end at the newest message after the huge ones")
     }
