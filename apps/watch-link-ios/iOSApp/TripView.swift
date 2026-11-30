@@ -149,7 +149,7 @@ private struct WatchMapsPanel: View {
             Section {
                 LabeledContent("工具箱藍牙", value:service.receivedRecently ? "手錶已回應" : "等待手錶回應")
                 LabeledContent("手錶網路", value:networkText)
-                NavigationLink("騎乘時的訊息提示") { WatchAlertView(hub:hub, service:service) }
+                NavigationLink("騎乘時的訊息提示") { WatchAlertView(hub:hub, service:service, demo:model.isDemo) }
             }
             Section("從手機選目的地") {
                 HStack {

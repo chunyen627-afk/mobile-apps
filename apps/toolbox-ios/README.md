@@ -1,5 +1,7 @@
 # 工具箱（toolbox-ios）
 
+build 41 修正通知與來電編輯器的暫態綁定；LINE、簡訊、來電的欄位在展開與收合時均有穩定的儲存位置。重開工具箱會採用 Core Bluetooth 還原的服務與訂閱，提醒設定、錶盤及導航回覆也會更新連線狀態。配對和手錶端設定會保留。回歸測試涵蓋重複開關 LINE 自訂提醒、收合子欄位與變更震動。手機實機閃退原因與修復效果仍需核對。
+
 工具箱 0.8.0（40）[完整建置與測試](https://github.com/chunyen627-afk/mobile-apps/actions/runs/46438682371) 通過。8 個 XCTest 套件共 357 項通過，包含手錶核心 36 項、工具箱 UI 10 項。未簽署 IPA 為 61,214,916 bytes，SHA-256 為 `8ddbbe702e1fe136bacdbb39bda8a63be7f5e2f60f1857f1ce8aa91c344761e9`。
 
 build 40 手錶首頁、圖庫編輯、通知設定、電量和導航入口已通過 [iPhone 模擬器測試](https://github.com/chunyen627-afk/mobile-apps/actions/runs/46434590229)。Watch7 以測試指令確認橋接 0.8.2 可套用設定、拒絕無效秒數並回報網路狀態。實際 iPhone 藍牙命令與騎乘導航仍待驗收。build 39 的 [完整測試及 IPA 封裝](https://github.com/chunyen627-afk/mobile-apps/actions/runs/46425378933) 已通過，IPA SHA-256 為 `518d8f2b47d4a4131b3f1899238bfdb4313a7915afb9eaa4735991406d103fc3`。

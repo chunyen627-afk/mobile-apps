@@ -16,6 +16,32 @@ struct AlertPreferences: Codable, Equatable {
     var call: AlertFlags?
 }
 
+private struct AlertSourceDraft {
+    var custom: Bool
+    var flags: AlertFlags
+    init(_ flags: AlertFlags? = nil) {
+        custom = flags != nil
+        self.flags = flags ?? AlertFlags()
+    }
+    var wireValue: AlertFlags? { custom ? flags : nil }
+}
+
+private struct AlertEditorDraft {
+    var line: AlertSourceDraft
+    var sms: AlertSourceDraft
+    var call: AlertSourceDraft
+    var seconds: Int
+    init(_ value: AlertPreferences = AlertPreferences()) {
+        line = AlertSourceDraft(value.line)
+        sms = AlertSourceDraft(value.sms)
+        call = AlertSourceDraft(value.call)
+        seconds = value.seconds
+    }
+    var wireValue: AlertPreferences {
+        AlertPreferences(seconds: seconds, line: line.wireValue, sms: sms.wireValue, call: call.wireValue)
+    }
+}
+
 struct BatterySample: Identifiable, Codable {
     var id: Int64
     var percent: Int
@@ -70,6 +96,13 @@ final class WatchHub: ObservableObject {
     func remove(at offsets: IndexSet) { places.remove(atOffsets: offsets); persistPlaces() }
     private func persistPlaces() { defaults.set(try? JSONEncoder().encode(places), forKey: "watch.hub.places") }
 
+    func invalidateAlertSession() {
+        request = nil
+        busy = false
+        settings = nil
+        notice = ""
+    }
+
     func exchange(_ service: PeripheralService, saving: AlertPreferences? = nil) {
         guard !busy else { return }
         let id = UUID()
@@ -101,24 +134,14 @@ final class WatchHub: ObservableObject {
 struct WatchAlertView: View {
     @ObservedObject var hub: WatchHub
     @ObservedObject var service: PeripheralService
-    @State private var draft = AlertPreferences()
+    var demo = false
+    @State private var draft = AlertEditorDraft()
     @State private var loaded = false
     var body: some View {
         Form {
-            ForEach(["LINE 訊息","簡訊","來電"], id: \.self) { name in
-                Section(name) {
-                    let slot: Binding<AlertFlags?> = name == "簡訊" ? $draft.sms : name == "來電" ? $draft.call : $draft.line
-                    Toggle("自訂提醒", isOn: Binding(get: { slot.wrappedValue != nil }, set: { slot.wrappedValue = $0 ? AlertFlags() : nil }))
-                    if let flags = Binding(slot) {
-                        Toggle("接收通知", isOn: flags.enabled)
-                        if flags.wrappedValue.enabled {
-                            Toggle("震動", isOn: flags.vibrate)
-                            Toggle("亮螢幕", isOn: flags.wake)
-                            Toggle("顯示姓名與內容", isOn: flags.details)
-                        }
-                    }
-                }.disabled(!loaded || hub.busy)
-            }
+            sourceSection("LINE 訊息", id: "line", editing: $draft.line)
+            sourceSection("簡訊", id: "sms", editing: $draft.sms)
+            sourceSection("來電", id: "call", editing: $draft.call)
             Section("Google 地圖在前景時") {
                 Picker("訊息橫幅", selection: $draft.seconds) {
                     Text("只收入通知清單").tag(0)
@@ -126,17 +149,39 @@ struct WatchAlertView: View {
                 }
             }.disabled(!loaded || hub.busy)
             Section {
-                Button("套用到手錶") { hub.exchange(service, saving: draft) }.disabled(!loaded || hub.busy || service.subscribers != 1)
+                Button("套用到手錶") { hub.exchange(service, saving: draft.wireValue) }.disabled(!loaded || hub.busy || service.subscribers != 1)
                 Button("重讀手錶設定") { hub.exchange(service) }.disabled(hub.busy || service.subscribers != 1)
                 Text(hub.notice).font(.footnote)
             } footer: { Text("關閉自訂時沿用錶上提醒。勿擾、通知權限及系統頻道設定優先。") }
         }.navigationTitle("通知與來電")
-        .onReceive(hub.$settings) { if let value = $0 { draft = value; loaded = true } }
+        .onReceive(hub.$settings) { if let value = $0 { draft = AlertEditorDraft(value); loaded = true } }
         .task(id: service.subscribers) {
             loaded = false
-            hub.settings = nil
-            if service.subscribers == 1 { hub.exchange(service) }
+            hub.invalidateAlertSession()
+            if demo { draft = AlertEditorDraft(); loaded = true; return }
+            guard service.subscribers == 1 else { return }
+            // A thumbnail or snapshot can still own the outgoing queue just after reconnecting.
+            for _ in 0..<12 {
+                guard !Task.isCancelled else { return }
+                hub.exchange(service)
+                if hub.busy || hub.settings != nil { return }
+                do { try await Task.sleep(for:.milliseconds(500)) } catch { return }
+            }
         }
+    }
+
+    private func sourceSection(_ title: String, id: String, editing: Binding<AlertSourceDraft>) -> some View {
+        Section(title) {
+            Toggle("自訂提醒", isOn: editing.custom).accessibilityIdentifier("custom-" + id)
+            if editing.wrappedValue.custom {
+                Toggle("接收通知", isOn: editing.flags.enabled).accessibilityIdentifier("receive-" + id)
+                if editing.wrappedValue.flags.enabled {
+                    Toggle("震動", isOn: editing.flags.vibrate).accessibilityIdentifier("vibrate-" + id)
+                    Toggle("亮螢幕", isOn: editing.flags.wake)
+                    Toggle("顯示姓名與內容", isOn: editing.flags.details)
+                }
+            }
+        }.disabled(!loaded || hub.busy)
     }
 }
 

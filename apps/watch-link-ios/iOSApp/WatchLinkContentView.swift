@@ -90,7 +90,7 @@ struct WatchLinkContentView: View {
     }
 
     private var navigationPage: some View { TripView(trip:model.trip, apple:model.appleTrip, service:service, model:model) }
-    private var alertsPage: some View { WatchAlertView(hub:model.hub, service:service) }
+    private var alertsPage: some View { WatchAlertView(hub:model.hub, service:service, demo:model.isDemo) }
     private var powerPage: some View { WatchPowerView(hub:model.hub, model:model) }
     private let shortcuts = [("map","地圖","map"),("gallery","錶盤","clock"),("power","電量","battery.75"),("alerts","通知","bell"),("find","尋找","applewatch.radiowaves.left.and.right"),("route","軌跡","figure.walk")]
     private var keys: [String] {

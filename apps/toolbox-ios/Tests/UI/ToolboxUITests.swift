@@ -122,7 +122,19 @@ final class ToolboxUITests: XCTestCase {
         if !alerts.isHittable { app.swipeUp() }
         alerts.tap()
         XCTAssertTrue(app.navigationBars["通知與來電"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.switches["自訂提醒"].firstMatch.exists)
+        let custom = app.switches["custom-line"].firstMatch
+        XCTAssertTrue(custom.waitForExistence(timeout:5))
+        for _ in 0..<2 {
+            custom.tap()
+            let receive = app.switches["receive-line"].firstMatch
+            XCTAssertTrue(receive.waitForExistence(timeout:3))
+            receive.tap()
+            XCTAssertFalse(app.switches["vibrate-line"].exists)
+            receive.tap()
+            app.switches["vibrate-line"].firstMatch.tap()
+            custom.tap()
+            XCTAssertFalse(receive.exists)
+        }
         snapshot("watch-alerts")
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["電量"].firstMatch.tap()

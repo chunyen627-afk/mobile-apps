@@ -27,6 +27,9 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     private var manager: CBPeripheralManager?
     private var tx: CBMutableCharacteristic?
+    private var restoredService: CBMutableService?
+    private var serviceReady = false
+    private var advertisingRequested = false
     private var incoming: [UUID: Reassembler] = [:]
     private var cameraOutput: (peer: CBCentral, chunks: ArraySlice<Data>)?
     private var peers: [UUID: CBCentral] = [:]
@@ -111,7 +114,10 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
 
     /// Called only while the link page is visible and the phone is active.
     func checkConnection() {
-        guard manager?.state == .poweredOn, subscribers > 0 else { return }
+        guard let manager, manager.state == .poweredOn, serviceReady else { return }
+        restoreSubscribers()
+        advertiseIfNeeded(manager)
+        guard subscribers > 0 else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let age = lastMessageUptime.map { now - $0 } ?? .infinity
         if age > 16 {
@@ -134,6 +140,8 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
         queuedTrip = nil
         subscribers = 0
         tx = nil
+        serviceReady = false
+        advertisingRequested = false
         lastMessageUptime = nil
         lastProbeUptime = nil
         receivedRecently = false
@@ -145,7 +153,20 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
         clearSession()
         switch peripheral.state {
         case .poweredOn:
-            publish(peripheral)
+            if let restored = restoredService,
+               restored.characteristics?.contains(where: { $0.uuid == Self.rxUUID && $0.properties.contains(.write) }) == true,
+               let output = restored.characteristics?.first(where: { $0.uuid == Self.txUUID && $0.properties.contains(.notifyEncryptionRequired) }) as? CBMutableCharacteristic {
+                tx = output
+                restoredService = nil
+                serviceReady = true
+                stateText = "等待手錶連線"
+                restoreSubscribers()
+                advertiseIfNeeded(peripheral)
+                checkConnection()
+            } else {
+                restoredService = nil
+                publish(peripheral)
+            }
         case .poweredOff:
             stateText = "藍牙未開啟"
         case .unauthorized:
@@ -158,7 +179,8 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, willRestoreState dict: [String: Any]) {
-        // 服務一律在藍牙就緒時重新發佈，這裡不需要沿用還原的內容。
+        let services = dict[CBPeripheralManagerRestoredStateServicesKey] as? [CBMutableService]
+        restoredService = services?.first(where: { $0.uuid == Self.serviceUUID })
     }
 
     private func publish(_ peripheral: CBPeripheralManager) {
@@ -188,15 +210,36 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
             stateText = "服務發佈失敗：\(error.localizedDescription)"
             return
         }
+        serviceReady = true
         stateText = "等待手錶連線"
-        // 保持廣播：App 被系統終止後，這是能再被喚醒的條件之一。
-        if !peripheral.isAdvertising {
-            peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.serviceUUID]])
+        restoreSubscribers()
+        advertiseIfNeeded(peripheral)
+    }
+
+    private func advertiseIfNeeded(_ peripheral: CBPeripheralManager) {
+        guard !peripheral.isAdvertising, !advertisingRequested else { return }
+        advertisingRequested = true
+        peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.serviceUUID]])
+    }
+
+    func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
+        advertisingRequested = false
+        if error != nil && peers.isEmpty { stateText = "藍牙廣播未就緒，等待重試" }
+    }
+
+    private func restoreSubscribers() {
+        for central in tx?.subscribedCentrals ?? [] where peers[central.identifier] == nil {
+            register(central)
         }
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
         guard peripheral.state == .poweredOn, characteristic === tx else { return }
+        register(central)
+    }
+
+    private func register(_ central: CBCentral) {
+        guard peers[central.identifier] == nil else { return }
         chunkSize = max(20, central.maximumUpdateValueLength)
         peers[central.identifier] = central
         subscribers = peers.count
@@ -225,6 +268,7 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        if serviceReady { restoreSubscribers() }
         for request in requests where request.characteristic.uuid == Self.rxUUID {
             chunkSize = max(20, request.central.maximumUpdateValueLength)
             if let value = request.value, let message = incoming[request.central.identifier, default: Reassembler()].feed(value) {
@@ -243,20 +287,18 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     // MARK: 訊息
 
     private func handle(_ message: Data, peer: UUID) {
-        if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with: message)) as? [String:Any],
-           ["face_ack","face_thumb"].contains(reply["t"] as? String ?? "") { onFaceReply?(reply); return }
-        if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with:message)) as? [String:Any], reply["t"] as? String == "alert_reply" {
-            onAlertReply?(reply); return
-        }
-        if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with:message)) as? [String:Any], reply["t"] as? String == "watch_map_ack" {
-            receivedMapReply(reply); return
+        if peers[peer] != nil, message.first == 123,
+           let reply = (try? JSONSerialization.jsonObject(with:message)) as? [String:Any],
+           let type = reply["t"] as? String {
+            switch type {
+            case "face_ack", "face_thumb": markPeerActive(); onFaceReply?(reply); return
+            case "alert_reply": markPeerActive(); onAlertReply?(reply); return
+            case "watch_map_ack": markPeerActive(); receivedMapReply(reply); return
+            default: break
+            }
         }
         guard let parsed = WatchMessage.parse(message) else { return }
-        if peers[peer] != nil {
-            lastMessageUptime = ProcessInfo.processInfo.systemUptime
-            receivedRecently = true
-            stateText = "手錶已連線"
-        }
+        if peers[peer] != nil { markPeerActive() }
         if case let .camera(op, id, shot) = parsed {
             guard peers[peer] != nil else { return }
             Task { @MainActor in WatchCamera.shared.command(op, id: id, shot: shot, peer: peer, link: self) }
@@ -276,6 +318,12 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
             self.lastSync = Date()
             self.syncCount += 1
         }
+    }
+
+    private func markPeerActive() {
+        lastMessageUptime = ProcessInfo.processInfo.systemUptime
+        receivedRecently = true
+        stateText = "手錶已連線"
     }
 
     // Only the requesting encrypted subscriber receives viewfinder pixels.
