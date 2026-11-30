@@ -1,0 +1,35 @@
+name: Watch gallery simulator preview
+on:
+  push:
+    branches: [codex/watch-gallery-preview-39]
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.event.repository.private == false
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up preview
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - name: Capture the watch tab, gallery and editor
+        working-directory: apps/toolbox-ios
+        run: |
+          set -euo pipefail
+          python3 ../album-ios/scripts/make_icon.py
+          bash ../album-ios/scripts/fetch_vlc.sh
+          xcodegen generate
+          device=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(x["udid"] for k,ds in json.load(sys.stdin)["devices"].items() if "iOS" in k for x in ds if x["isAvailable"] and "iPhone" in x["name"]))')
+          xcodebuild test -project Toolbox.xcodeproj -scheme Lightbox -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -only-testing:ToolboxUITests/ToolboxUITests/testWatchDashboardShowsDeviceActivityAndWeather -resultBundlePath "$RUNNER_TEMP/Gallery.xcresult" CODE_SIGNING_ALLOWED=NO
+      - name: Export demo screenshots
+        if: always()
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Gallery.xcresult" --output-path "$RUNNER_TEMP/shots"
+          python3 apps/miner-status-ios/scripts/collect_screenshots.py "$RUNNER_TEMP/shots" "$RUNNER_TEMP/gallery-images"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gallery-simulator
+          path: ${{ runner.temp }}/gallery-images
+          retention-days: 1
