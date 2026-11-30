@@ -84,24 +84,93 @@ struct TripView: View {
     @ObservedObject var trip: TripController
     @ObservedObject var apple: AppleTripController
     @ObservedObject var service: PeripheralService
-    @AppStorage("watch.navEngine") private var engine = "apple"
+    @State private var engine = "watch"
 
     var body: some View {
         VStack(spacing: 12) {
-            Picker("路線來源", selection: $engine) {
-                Text("Apple 地圖").tag("apple")
-                Text("Google").tag("google")
-            }
-            .pickerStyle(.segmented)
-            .disabled(trip.active || apple.active)
-            if engine == "google" {
-                GoogleTripPanel(trip: trip, service: service)
+            Picker("導航方式", selection: $engine) {
+                Text("手錶 Google 地圖").tag("watch")
+                Text("手機導航").tag("phone")
+            }.pickerStyle(.segmented).disabled(trip.active || apple.active)
+            if engine == "watch" {
+                WatchMapsPanel(search: apple, service: service)
             } else {
-                AppleTripPanel(trip: apple, service: service)
+                PhoneNavigationPanel(trip:trip,apple:apple,service:service)
             }
-        }
-        .padding()
-        .navigationTitle("導航")
+        }.padding().navigationTitle("導航")
+        .onAppear { if trip.active || apple.active { engine = "phone" } }
+    }
+}
+
+private struct PhoneNavigationPanel: View {
+    @ObservedObject var trip: TripController
+    @ObservedObject var apple: AppleTripController
+    @ObservedObject var service: PeripheralService
+    @State private var source = "maps"
+
+    var body: some View {
+        VStack {
+            Picker("手機路線來源",selection:$source) {
+                Text("Google 地圖").tag("maps")
+                Text("Apple 地圖").tag("apple")
+                Text("Google SDK").tag("sdk")
+            }.pickerStyle(.segmented).disabled(trip.active || apple.active)
+            if source == "maps" {
+                Link("開啟 iPhone Google 地圖", destination: URL(string:"https://www.google.com/maps/")!)
+                Text("此入口在手機上使用 Google 地圖。要從手機操作手錶，請選上方「手錶 Google 地圖」。").font(.footnote)
+            } else if source == "sdk" {
+                Text("Google SDK 需使用已啟用計費的個人金鑰。").font(.footnote)
+                GoogleTripPanel(trip:trip,service:service)
+            } else { AppleTripPanel(trip:apple,service:service) }
+        }.onAppear { if trip.active { source = "sdk" } else if apple.active { source = "apple" } }
+    }
+}
+
+private struct WatchMapsPanel: View {
+    @ObservedObject var search: AppleTripController
+    @ObservedObject var service: PeripheralService
+    @State private var confirm: AppleTripController.Place?
+
+    var body: some View {
+        List {
+            Section {
+                Button("打開手錶 Google 地圖") { service.requestWatchMap() }
+                    .disabled(service.subscribers != 1 || service.mapPending)
+                Text("手錶連上手機熱點後，可直接用 Google 地圖；雙按主畫面鍵可語音搜尋。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("從手機選目的地") {
+                HStack {
+                    TextField("搜尋目的地",text:$search.query).submitLabel(.search).onSubmit { search.search() }
+                    Button("搜尋") { search.search() }.disabled(search.query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }
+                if search.searching { ProgressView() }
+                ForEach(search.results) { place in
+                    Button {
+                        confirm = place
+                    } label: {
+                        VStack(alignment:.leading) {
+                            Text(place.name)
+                            Text(place.detail).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.disabled(service.subscribers != 1 || service.mapPending || search.searching)
+                }
+                Picker("交通方式",selection:$search.mode) {
+                    ForEach(AppleTripController.Mode.allCases) { mode in Text(mode.title).tag(mode) }
+                }
+                Text("地點由 iPhone 的 Apple 地圖搜尋，確認後由手錶 Google 地圖依座標規劃路線。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if service.subscribers == 0 { Text("請先連上手錶").foregroundStyle(.secondary) }
+                if !service.mapNotice.isEmpty { Text(service.mapNotice).accessibilityIdentifier("watch-map-status") }
+            }
+        }.listStyle(.insetGrouped)
+        .alert("在手錶開始導航？", isPresented: Binding(get:{ confirm != nil }, set:{ if !$0 { confirm = nil } }), presenting:confirm) { place in
+            Button("在手錶開始導航") {
+                let mode = search.mode == .scooter ? "l" : search.mode == .walk ? "w" : "d"
+                service.requestWatchMap(coordinate:place.coordinate,mode:mode)
+            }
+            Button("取消",role:.cancel) {}
+        } message: { place in Text(place.name + "\n" + place.detail + "\n" + search.mode.title) }
     }
 }
 

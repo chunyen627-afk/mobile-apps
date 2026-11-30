@@ -21,7 +21,7 @@ jobs:
           bash ../album-ios/scripts/fetch_vlc.sh
           xcodegen generate
           device=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(x["udid"] for k,ds in json.load(sys.stdin)["devices"].items() if "iOS" in k for x in ds if x["isAvailable"] and "iPhone" in x["name"]))')
-          xcodebuild test -project Toolbox.xcodeproj -scheme Lightbox -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -only-testing:ToolboxUITests/ToolboxUITests/testWatchDashboardShowsDeviceActivityAndWeather -resultBundlePath "$RUNNER_TEMP/Gallery.xcresult" CODE_SIGNING_ALLOWED=NO
+          xcodebuild test -project Toolbox.xcodeproj -scheme Lightbox -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -only-testing:ToolboxUITests/ToolboxUITests/testWatchDashboardShowsDeviceActivityAndWeather -only-testing:ToolboxUITests/ToolboxUITests/testWatchLinkOpensNavigationAndReturnsToAlbum -resultBundlePath "$RUNNER_TEMP/Gallery.xcresult" CODE_SIGNING_ALLOWED=NO
       - name: Export demo screenshots
         if: always()
         run: |

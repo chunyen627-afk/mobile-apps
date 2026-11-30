@@ -6,11 +6,15 @@ public struct WatchStatus: Codable, Equatable {
     public var charging: Bool
     public var steps: Int
     public var atMs: Int64
+    public var bpm: Int?
+    public var bpmAtMs: Int64?
 
-    public init(battery: Int, charging: Bool, steps: Int, atMs: Int64) {
+    public init(battery: Int, charging: Bool, steps: Int, atMs: Int64, bpm: Int? = nil, bpmAtMs: Int64? = nil) {
         self.battery = battery
         self.charging = charging
         self.steps = steps
+        self.bpm = bpm
+        self.bpmAtMs = bpmAtMs
         self.atMs = atMs
     }
 }
@@ -70,7 +74,9 @@ public enum WatchMessage: Equatable {
                 battery: (object["battery"] as? NSNumber)?.intValue ?? -1,
                 charging: (object["charging"] as? Bool) ?? false,
                 steps: (object["steps"] as? NSNumber)?.intValue ?? -1,
-                atMs: (object["atMs"] as? NSNumber)?.int64Value ?? 0
+                atMs: (object["atMs"] as? NSNumber)?.int64Value ?? 0,
+                bpm: (object["bpm"] as? NSNumber)?.intValue,
+                bpmAtMs: (object["bpmAtMs"] as? NSNumber)?.int64Value
             ))
         default:
             return nil

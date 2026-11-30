@@ -1177,6 +1177,12 @@ final class DeskRemoteUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10), "preset PC missing")
         XCTAssertTrue(settled(row), "the PC row keeps moving")
         row.tap()
+        // The status refresh can redraw the row as it is tapped. In that case the
+        // list stays on screen (run 46420844170). Retry only on that same list.
+        let list = app.navigationBars["桌面遙控"]
+        if !poll(timeout: 3, { !list.exists }), list.exists, row.isHittable {
+            row.tap()
+        }
     }
 
     private func openSessions(_ app: String) {
