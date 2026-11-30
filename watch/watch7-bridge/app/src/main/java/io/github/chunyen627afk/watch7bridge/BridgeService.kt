@@ -299,6 +299,10 @@ class BridgeService : Service(), LinkListener {
     override fun onSnapshot(json: String) {
         runCatching {
             val o = org.json.JSONObject(json)
+            if (o.optString("t") == "open_watch_map") {
+                receiveWatchMap(o)
+                return
+            }
             if (o.optString("t") == "face_thumbnail") {
                 val face=o.optString("face")
                 if (!face.matches(Regex("tour[0-5]"))) return
@@ -312,7 +316,7 @@ class BridgeService : Service(), LinkListener {
             if (o.optString("t") == "face_apply") {
                 val ok = runCatching { GalleryFace.apply(this,o) }.getOrDefault(false)
                 val ack = org.json.JSONObject().put("t","face_ack").put("request",o.optString("request"))
-                    .put("face",o.optString("face")).put("ok",ok)
+                    .put("face",o.optString("face")).put("ok",ok).put("edgeVersion",1)
                 link.sendToPhone(ack.toString())
                 return
             }
@@ -375,11 +379,75 @@ class BridgeService : Service(), LinkListener {
     }
 
     /** 手錶電量、是否充電、今日步數。 */
+    internal fun watchMapIntent(command: org.json.JSONObject): Intent? {
+        val maps = "com.google.android.apps.maps"
+        return when(command.optString("action")) {
+            "open" -> packageManager.getLaunchIntentForPackage(maps)
+            "navigate" -> {
+                val lat = command.optDouble("lat")
+                val lon = command.optDouble("lon")
+                val mode = command.optString("mode")
+                if (lat !in -90.0..90.0 || lon !in -180.0..180.0 || mode !in setOf("l","d","w")) {
+                    throw IllegalArgumentException("Invalid destination")
+                }
+                Intent(Intent.ACTION_VIEW,android.net.Uri.parse("google.navigation:q=$lat,$lon&mode=$mode")).setPackage(maps)
+            }
+            else -> throw IllegalArgumentException("Unknown map action")
+        }
+    }
+
+    private val MAP_REQUEST_NOTIFICATION = 64320
+    private fun receiveWatchMap(command: org.json.JSONObject) {
+        val request = command.optString("request")
+        if (runCatching { java.util.UUID.fromString(request) }.isFailure) return
+        val state = getSharedPreferences("watch-map-command", MODE_PRIVATE)
+        fun reply(result: String) {
+            val ack = org.json.JSONObject().put("t","watch_map_ack").put("request",request).put("result",result)
+            link.sendToPhone(ack.toString())
+        }
+        if (state.getString("request",null) == request) {
+            reply(state.getString("result","expired") ?: "expired")
+            return
+        }
+        val age = System.currentTimeMillis() - command.optLong("atMs",0)
+        if (age !in -10_000..60_000) { reply("expired"); return }
+        val intent = try { watchMapIntent(command) } catch (_: IllegalArgumentException) { reply("invalid"); return }
+        if (intent == null || intent.resolveActivity(packageManager) == null) { reply("missing"); return }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        nm.cancel(MAP_REQUEST_NOTIFICATION)
+        state.edit().putString("request",request).remove("result").apply()
+        val launched = runCatching { startActivity(intent) }.isSuccess
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (state.getString("request",null) == request) {
+                val result = if (launched && mapBanner.mapsVisible()) "visible" else {
+                    val tap = PendingIntent.getActivity(this, MAP_REQUEST_NOTIFICATION, intent,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+                    val channel = "phone_map_requests"
+                    nm.createNotificationChannel(NotificationChannel(channel,"手機開啟地圖",NotificationManager.IMPORTANCE_DEFAULT))
+                    val notification = NotificationCompat.Builder(this,channel)
+                        .setSmallIcon(R.drawable.ic_link).setContentTitle("開啟 Google 地圖")
+                        .setContentText("接續你剛才在手機確認的操作").setContentIntent(tap)
+                        .setLocalOnly(true).setAutoCancel(true).setTimeoutAfter(60_000).build()
+                    if (nm.areNotificationsEnabled() && nm.getNotificationChannel(channel).importance != NotificationManager.IMPORTANCE_NONE) {
+                        nm.notify(MAP_REQUEST_NOTIFICATION,notification); "notification"
+                    } else { "blocked" }
+                }
+                state.edit().putString("result",result).apply()
+                reply(result)
+            }
+        },1800L)
+    }
+
     fun watchStatusJson(): String {
         steps.start()
         val bm = getSystemService(android.os.BatteryManager::class.java)
         val level = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        return StepMath.statusJson(level, bm?.isCharging == true, steps.today, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val status = org.json.JSONObject(StepMath.statusJson(level, bm?.isCharging == true, steps.today, now))
+        if (HealthMonitor.hasPermission(this) && HealthMonitor.lastBpm > 0 && now - HealthMonitor.lastAtMs in 0..900_000) {
+            status.put("bpm",HealthMonitor.lastBpm).put("bpmAtMs",HealthMonitor.lastAtMs)
+        }
+        return status.toString()
     }
 
     // ---------------------------------------------------------------- 輔助

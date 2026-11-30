@@ -25,6 +25,8 @@ import kotlin.math.*
 internal object GalleryFace {
     val uri: Uri = Uri.parse("content://io.github.chunyen627afk.watch7bridge.gallery/current")
     private val fields = setOf("none","date","battery","steps","weather")
+    private val edgeFields = fields + "heart"
+    private val edgeAngles = listOf(225f, 315f, 135f, 45f)
     private val faces = (0..5).map { "tour$it" }.toSet() + setOf("day","sport","photo")
     private fun file(c: Context) = AtomicFile(File(c.filesDir,"face-profile.json"))
     @Synchronized fun current(c: Context): JSONObject? = try {
@@ -35,6 +37,11 @@ internal object GalleryFace {
         val key = data.optString("face")
         if (key !in faces || data.opt("smooth") !is Boolean || data.optString("top") !in fields || data.optString("bottom") !in fields) return false
         UUID.fromString(data.getString("request"))
+        if (data.has("edges")) {
+            val entries = data.optJSONArray("edges") ?: return false
+            if (entries.length() != 4 || (0 until 4).any { entries.optString(it) !in edgeFields }) return false
+            if (data.optInt("stepGoal", 8000) !in 1..100000) return false
+        }
         if (key == "photo") {
             val encoded = data.getString("photo")
             require(encoded.length <= 128000)
@@ -92,7 +99,7 @@ internal object GalleryFace {
                 if (level in 0..100) "$level%" else "電量 —"
             }
             "steps" -> bridge?.steps?.today?.takeIf { it >= 0 }?.let { "$it 步" } ?: "步數 —"
-            "weather" -> bridge?.weatherText?.takeIf { it.isNotBlank() }?.substringAfter(" ")?.take(14) ?: "天氣 —"
+            "weather" -> bridge?.weatherText?.takeIf { it.isNotBlank() }?.lineSequence()?.firstOrNull()?.substringAfter(" ")?.take(14) ?: "天氣 —"
             else -> null
         }
         paint.typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
@@ -104,6 +111,50 @@ internal object GalleryFace {
             canvas.drawRoundRect(160-half,y-13,160+half,y+13,10f,10f,paint)
             paint.color=Color.WHITE
             canvas.drawText(text,160f,y-(paint.ascent()+paint.descent())/2,paint)
+        }
+        val edges = data.optJSONArray("edges")
+        if (edges != null) {
+            for ((index, angle) in edgeAngles.withIndex()) {
+                val field = edges.optString(index)
+                if (field == "none") continue
+                val freshHeart = HealthMonitor.hasPermission(c) && HealthMonitor.lastBpm > 0 &&
+                    System.currentTimeMillis() - HealthMonitor.lastAtMs in 0..900_000
+                val label = when (field) {
+                    "heart" -> if (freshHeart) "♥ ${HealthMonitor.lastBpm}" else "♥ —"
+                    "weather" -> Regex("""-?\d+°""").find(value(field).orEmpty())?.value ?: "天氣 —"
+                    else -> value(field) ?: continue
+                }
+                val fraction = when (field) {
+                    "battery" -> (label.removeSuffix("%").toFloatOrNull() ?: 0f) / 100f
+                    "steps" -> (bridge?.steps?.today ?: 0).toFloat() / data.optInt("stepGoal",8000)
+                    else -> 1f
+                }.coerceIn(0f,1f)
+                val color = when(field) {
+                    "battery" -> 0xff50d983.toInt()
+                    "steps" -> 0xff56cee2.toInt()
+                    "heart" -> 0xffff7a95.toInt()
+                    "weather" -> 0xffffcd67.toInt()
+                    else -> Color.WHITE
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = 13.5f
+                paint.color = 0xd9000000.toInt()
+                canvas.drawArc(13f,13f,307f,307f,angle-27f,54f,false,paint)
+                paint.color = color
+                paint.strokeWidth = 3.8f
+                if (fraction > 0) canvas.drawArc(13f,13f,307f,307f,angle-27f,54f*fraction,false,paint)
+                val radians = Math.toRadians(angle.toDouble())
+                val x = 160f + 128f * cos(radians).toFloat()
+                val y = 160f + 128f * sin(radians).toFloat()
+                paint.style = Paint.Style.FILL
+                paint.textSize = 14f
+                val halfWidth = paint.measureText(label)/2f + 4f
+                paint.color = 0xca000000.toInt()
+                canvas.drawRoundRect(x-halfWidth,y-10f,x+halfWidth,y+10f,8f,8f,paint)
+                paint.color = Color.WHITE
+                canvas.drawText(label,x,y-(paint.ascent()+paint.descent())/2f,paint)
+            }
         }
         return bitmap
     }

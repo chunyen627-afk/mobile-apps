@@ -16,18 +16,55 @@ import java.util.UUID
 class TripSmoke : Instrumentation() {
     private var checkWorkout = false
     private var gallery = false
+    private var openMaps = false
     private var mapMessages = false
     private var checkLine = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         checkWorkout = arguments?.getString("scenario") == "workout"
+        openMaps = arguments?.getString("scenario") == "open_maps"
         gallery = arguments?.getString("scenario") == "gallery"
         mapMessages = arguments?.getString("scenario") == "map_messages"
         checkLine = arguments?.getString("scenario") == "line"
         start()
     }
 
+    private fun checkPhoneMaps(): String {
+        val ctx = targetContext
+        ctx.startForegroundService(Intent(ctx,BridgeService::class.java))
+        repeat(50) { if (BridgeService.instance == null) SystemClock.sleep(100) }
+        val bridge = checkNotNull(BridgeService.instance)
+        for (mode in listOf("l","d","w")) {
+            val route = JSONObject().put("action","navigate").put("mode",mode).put("lat",25.0478).put("lon",121.5170)
+            val intent = checkNotNull(bridge.watchMapIntent(route))
+            check(intent.dataString == "google.navigation:q=25.0478,121.517&mode=$mode")
+            check(intent.resolveActivity(ctx.packageManager)?.packageName == "com.google.android.apps.maps")
+            route.put("lat",91)
+            check(runCatching { bridge.watchMapIntent(route) }.isFailure)
+        }
+        val request = UUID.randomUUID().toString()
+        val cmd = JSONObject().put("t","open_watch_map").put("action","open")
+            .put("atMs",System.currentTimeMillis()).put("request",request)
+        runOnMainSync { bridge.onSnapshot(cmd.toString()) }
+        val state = ctx.getSharedPreferences("watch-map-command",0)
+        repeat(60) {
+            if (state.getString("request",null)==request && state.contains("result")) {
+                val status=state.getString("result","")
+                check(status == "visible" || status == "notification") { "Map launch result $status" }
+                return "PASS: Maps $status, 3 coordinate and travel mode intents resolved, invalid latitude rejected, no route launched"
+            }
+            SystemClock.sleep(100)
+        }
+        error("No open map result")
+    }
+
     override fun onStart() {
+        if (openMaps) {
+            val result=Bundle()
+            try { result.putString("result",checkPhoneMaps()); finish(Activity.RESULT_OK,result) }
+            catch(error: Throwable) { result.putString("error",error.stackTraceToString()); finish(Activity.RESULT_CANCELED,result) }
+            return
+        }
         if (gallery) {
             val results=Bundle()
             try { checkGallery(); results.putString("result","PASS: 9 profiles, BLE framing, 6 actual artwork previews, fields, photo pixels and smooth flags"); finish(Activity.RESULT_OK,results) }

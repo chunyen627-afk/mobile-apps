@@ -29,6 +29,8 @@ fun Instrumentation.checkGallery() {
         val profile=JSONObject().put("t","face_apply").put("face",key).put("request",UUID.randomUUID().toString())
             .put("top","date").put("bottom","battery").put("smooth",smooth)
         if(key=="photo")profile.put("photo",Base64.encodeToString(png,Base64.NO_WRAP))
+        profile.put("edges",org.json.JSONArray(listOf("battery","steps","weather","heart")))
+        profile.put("stepGoal",8000)
         val decoder=Reassembler()
         var assembled:ByteArray?=null
         for (chunk in Framing.split(profile.toString().toByteArray(),20)) decoder.feed(chunk)?.let { assembled=it }
@@ -42,6 +44,7 @@ fun Instrumentation.checkGallery() {
             val reply=ctx.contentResolver.call(Uri.parse("content://io.github.chunyen627afk.watchdisplay.maps"),"faceThumbnail",key,null)
             check((reply?.getByteArray("jpeg")?.size ?: 0)>3000)
         }
+        check(Color.alpha(layer.getPixel(56,56)) > 0) { "Top left arc not rendered" }
         layer.recycle()
         android.util.Log.i("GallerySmoke","applied $key smooth=$smooth")
     }
