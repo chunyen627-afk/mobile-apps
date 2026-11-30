@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import sqlite3
 import sys
@@ -39,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.104'
+VERSION = '0.5.105'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -6984,8 +6985,13 @@ class LightWatch:
 
     def __init__(self, feed, region, log_path, notify=None, pc_name='', name='', interval=30.0,
                  on_above=160.0, off_below=120.0, settle=1.0, hours=(0, 24), weekdays_only=False,
-                 measure=None, aim=None, clock=time.time, sleep=time.sleep):
+                 measure=None, aim=None, clock=time.time, sleep=time.sleep, off_floor=40.0, on_ceiling=230.0):
         self.feed, self.region, self.log_path = feed, tuple(float(v) for v in region), Path(log_path)
+        # 0.5.105 (office 11/30 09:07: a black frame, level 0 and no door frame found, was sent as
+        # 「暗了」 with a black picture; the user: 「開燈 關燈落在一個範圍值再推播」): a look counts for
+        # the state only inside [off_floor, on_ceiling]. The real
+        # readings: off 52-86, on 137-181.
+        self.off_floor, self.on_ceiling = float(off_floor), float(on_ceiling)
         self.samples_path = self.log_path.with_name('light_samples.csv')  # every look (0.5.50)
         self.notify, self.pc_name, self.name = notify, pc_name, name or '燈'
         self.interval, self.on_above, self.off_below = float(interval), float(on_above), float(off_below)
@@ -7040,7 +7046,13 @@ class LightWatch:
             self.error = '找不到門框的圖案，用上次的位置量' if self.aim is not None and self.aim.lost else None
             self.level = level
             self.samples = (self.samples + [(now, level)])[-self.KEEP:]
-            if self.on is None:  # the window's first state: two looks on the same side of the middle
+            if not self.off_floor <= level <= self.on_ceiling:
+                # Not a light either way (a black or washed-out frame, the lens covered): it does
+                # not count, and it breaks a pending change rather than confirming one.
+                self.error = f'亮度 {level:.0f} 不在開關燈的範圍（{self.off_floor:.0f}–{self.on_ceiling:.0f}），像是全黑或被擋住，這次不算'
+                self.pending = None
+                logging.warning('light watch: level %.0f is outside %.0f-%.0f; not counted', level, self.off_floor, self.on_ceiling)
+            elif self.on is None:  # the window's first state: two looks on the same side of the middle
                 state = level >= (self.on_above + self.off_below) / 2
                 if self.pending == state:
                     self.pending = None
@@ -7310,6 +7322,7 @@ def light_watch_from_config(cfg, feed, notify, pc_name, folder):
     return LightWatch(feed, (x, y, w, h), Path(folder) / 'light_log.csv', notify, pc_name,
                       name=str(settings.get('name') or '燈'), interval=float(settings.get('interval_seconds', 30)),
                       on_above=on_above, off_below=off_below, hours=(first, last),
+                      off_floor=float(settings.get('off_floor', 40)), on_ceiling=float(settings.get('on_ceiling', 230)),
                       weekdays_only=bool(settings.get('weekdays_only', False)), aim=region_aim_from_config(settings, folder))
 
 
@@ -8382,6 +8395,46 @@ def fake_fresh_usage(read, app, percent):
     return usage
 
 
+def same_helper(command, config, default_config):
+    """Whether a process command line is a helper started with this config file."""
+    line = (command or '').replace('/', '\\').lower()
+    if 'desk_remote_helper.py' not in line:
+        return False
+    if '--config' not in line:
+        return Path(config).resolve() == Path(default_config).resolve()
+    return str(Path(config).resolve()).lower() in line or str(config).replace('/', '\\').lower() in line
+
+
+def stop_other_helpers(config):
+    """Ends other helpers running with the same config file (office 11/30: one started 11/27 outside
+    the scheduled task survived the 11/29 restart, kept its camera and light threads, and the two
+    opened the one camera over each other: black frames, a 「暗了」 with a black picture, every light
+    change sent twice). The newest start wins."""
+    if sys.platform != 'win32':
+        return
+    import subprocess
+    try:
+        done = subprocess.run(
+            ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+             "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
+             "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"],
+            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        rows = json.loads(done.stdout or '[]')
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        logging.warning('could not look for other helpers: %s', exc)
+        return
+    for row in rows if isinstance(rows, list) else [rows]:
+        pid = row.get('ProcessId') if isinstance(row, dict) else None
+        if not pid or pid in (os.getpid(), os.getppid()) or not same_helper(row.get('CommandLine'), config, default_config_path()):
+            continue
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+            logging.warning('stopped another helper with the same config (pid %s)', pid)
+        except OSError as exc:
+            logging.warning('could not stop another helper (pid %s): %s', pid, exc)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Desk remote helper')
     parser.add_argument('--config', type=Path, default=None)
@@ -8443,6 +8496,7 @@ def main(argv=None):
     log = RotatingFileHandler(path.parent / 'helper.log', maxBytes=1048576, backupCount=3, encoding='utf-8')
     log.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s', '%Y-%m-%d %H:%M:%S'))
     logger.addHandler(log)
+    stop_other_helpers(path)
     pictures, tunnel = pictures_from_config(cfg, path.parent)
     if isinstance(pictures, PictureStore):
         settings = cfg['notify']['pictures']

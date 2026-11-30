@@ -3848,6 +3848,29 @@ class LightWatchTests(unittest.TestCase):
         self.assertEqual([l.split(',')[2:] for l in samples[1:]],
                          [[v, ''] for v in ('55.0', '54.0', '170.0', '100.0', '170.0', '175.0', '60.0', '58.0')],
                          'not every look was kept for the calibration')
+        # 0.5.105 (office 11/30 09:07: two black frames, level 0, were sent as 「暗了」): a look
+        # outside [off_floor, on_ceiling] is not a light either way and breaks a pending change.
+        self.tick(170)
+        self.tick(171)
+        self.assertTrue(self.watch.on)
+        notes = len(self.notes)
+        self.tick(0)
+        self.assertIn('不在開關燈的範圍', self.watch.snapshot()['error'])
+        self.tick(170)
+        self.tick(0)
+        self.tick(255)  # washed out: above on_ceiling
+        self.tick(0)
+        self.assertEqual((self.watch.on, len(self.notes)), (True, notes), 'a black frame turned the light off')
+        self.tick(60)
+        self.tick(58)
+        self.assertEqual((self.watch.on, len(self.notes)), (False, notes + 1), 'a real off after them was missed')
+        self.assertIsNone(self.watch.snapshot()['error'])
+        self.assertTrue(h.same_helper(r'"C:\py\pythonw.exe" "C:\x\desk_remote_helper.py" --config "C:\Cfg\config.json"',
+                                      r'C:\cfg\config.json', r'C:\other\config.json'))
+        self.assertFalse(h.same_helper(r'"pythonw.exe" "desk_remote_helper.py" --config "C:\tmp\t1\config.json"',
+                                       r'C:\cfg\config.json', r'C:\other\config.json'), 'a test helper was taken for the live one')
+        self.assertTrue(h.same_helper(r'"pythonw.exe" "C:\x\desk_remote_helper.py"', r'C:\cfg\config.json', r'C:\cfg\config.json'))
+        self.assertFalse(h.same_helper(r'"python.exe" other.py --config "C:\cfg\config.json"', r'C:\cfg\config.json', ''))
 
     def test_a_gap_in_the_watch_is_reported_once_the_light_is_known_again(self):
         # 11/18, the user chose 「中斷補報」: more than five minutes without a picture inside the
