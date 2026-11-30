@@ -1,3 +1,4 @@
+import CoreLocation
 import CoreBluetooth
 import Foundation
 import WatchLinkCore
@@ -50,9 +51,47 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
         return true
     }
 
+    @Published private(set) var mapNotice = ""
+    @Published private(set) var mapPending = false
+    private var mapRequest: UUID?
+    func requestWatchMap(coordinate: CLLocationCoordinate2D? = nil, mode: String = "l") {
+        guard !mapPending else { return }
+        let request = UUID()
+        var message: [String:Any] = ["t":"open_watch_map", "request":request.uuidString,
+                                     "atMs":Int64(Date().timeIntervalSince1970 * 1000), "action":"open"]
+        if let coordinate {
+            guard CLLocationCoordinate2DIsValid(coordinate), ["l","d","w"].contains(mode) else { return }
+            message["action"] = "navigate"
+            message["lat"] = coordinate.latitude
+            message["lon"] = coordinate.longitude
+            message["mode"] = mode
+        }
+        guard let bytes = try? JSONSerialization.data(withJSONObject:message), sendPairedCommand(bytes) else {
+            mapNotice = "請先確認手錶已連線，等目前傳輸完成後再試。"
+            return
+        }
+        mapPending = true; mapRequest = request; mapNotice = "等待手錶回應…"
+        DispatchQueue.main.asyncAfter(deadline:.now()+12) { [weak self] in
+            guard let self, self.mapRequest == request else { return }
+            self.mapPending = false; self.mapRequest = nil
+            self.mapNotice = "沒有收到確認，請先看手錶上的 Google 地圖。"
+        }
+    }
+    private func receivedMapReply(_ reply:[String:Any]) {
+        guard let id=mapRequest, (reply["request"] as? String).flatMap(UUID.init(uuidString:)) == id else { return }
+        mapPending=false; mapRequest=nil
+        switch reply["result"] as? String {
+        case "visible": mapNotice="手錶 Google 地圖已開啟，請依錶上路線畫面指示。"
+        case "notification": mapNotice="請在手錶點「開啟 Google 地圖」繼續。"
+        case "missing": mapNotice="手錶未找到可用的 Google 地圖。"
+        case "expired": mapNotice="指令已過期，請重新確認目的地。"
+        default: mapNotice="手錶無法開啟地圖，請在手錶打開 Google 地圖。"
+        }
+    }
+
     var onFaceReply: (([String:Any]) -> Void)?
 
-    func sendFace(_ data: Data) -> Bool {
+    func sendPairedCommand(_ data: Data) -> Bool {
         guard peers.count == 1, let peer = peers.values.first, cameraOutput == nil,
               pending.isEmpty, queuedTrip == nil else { return false }
         cameraOutput = (peer, Framing.split(data, maxChunk: max(20,peer.maximumUpdateValueLength))[...])
@@ -205,6 +244,9 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     private func handle(_ message: Data, peer: UUID) {
         if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with: message)) as? [String:Any],
            ["face_ack","face_thumb"].contains(reply["t"] as? String ?? "") { onFaceReply?(reply); return }
+        if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with:message)) as? [String:Any], reply["t"] as? String == "watch_map_ack" {
+            receivedMapReply(reply); return
+        }
         guard let parsed = WatchMessage.parse(message) else { return }
         if peers[peer] != nil {
             lastMessageUptime = ProcessInfo.processInfo.systemUptime

@@ -38,7 +38,7 @@ final class WatchLinkUITests: XCTestCase {
         XCTAssertTrue(navigation.waitForExistence(timeout: 10))
         navigation.tap()
         XCTAssertTrue(app.textFields["搜尋目的地"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["開始導航"].isEnabled)
+        XCTAssertTrue(app.buttons["打開手錶 Google 地圖"].exists)
     }
 
     func testScrollToHelpSection() {

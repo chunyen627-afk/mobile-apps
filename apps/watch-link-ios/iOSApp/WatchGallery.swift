@@ -25,6 +25,14 @@ struct FaceDraft: Codable, Equatable {
     var top: String
     var bottom: String
     var photo: Data?
+    // Optional so the nine drafts saved before build 40 still decode.
+    var edges: [String]?
+    var edgeFields: [String] {
+        get { edges?.count == 4 ? edges! : Array(repeating: "none", count: 4) }
+        set { edges = newValue }
+    }
+    static let edgeNames = ["左上", "右上", "左下", "右下"]
+    static let edgeOptions = fields + [("heart","最近心率")]
     static let fields = [("none","不顯示"),("date","日期"),("battery","手錶電量"),("steps","今日步數"),("weather","天氣")]
     init(_ face: GalleryFace) {
         smooth = face.mechanical
@@ -40,6 +48,7 @@ final class GallerySettings: ObservableObject {
     @Published var notice = ""
     @Published private(set) var sending = false
     @Published private(set) var applied: String?
+    private var requiresEdges = false
     private var ticket: UUID?
     private let file = URL.applicationSupportDirectory.appendingPathComponent("watch-face-drafts.json")
 
@@ -55,7 +64,7 @@ final class GallerySettings: ObservableObject {
         for face in GalleryFace.all where face.mechanical && thumbnails[face.id] == nil {
             guard !Task.isCancelled, service.subscribers == 1 else {return}
             let request=Data("{\"t\":\"face_thumbnail\",\"face\":\"\(face.id)\"}".utf8)
-            guard service.sendFace(request) else { return }
+            guard service.sendPairedCommand(request) else { return }
             for _ in 0..<100 where thumbnails[face.id] == nil {
                 do { try await Task.sleep(nanoseconds:200_000_000) } catch { return }
             }
@@ -69,18 +78,21 @@ final class GallerySettings: ObservableObject {
         try JSONEncoder().encode(next).write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
         drafts = next
     }
-    func apply(_ draft: FaceDraft, face: GalleryFace, service: PeripheralService) {
+    func apply(_ draft: FaceDraft, face: GalleryFace, service: PeripheralService, stepGoal: Int) {
         guard !sending else { return }
         do {
             try save(draft,for:face.id)
             let id = UUID()
             var object: [String:Any] = ["t":"face_apply","request":id.uuidString,"face":face.id,"smooth":draft.smooth,"top":draft.top,"bottom":draft.bottom]
+            object["edges"] = draft.edgeFields
+            object["stepGoal"] = stepGoal
             if face.id == "photo" {
                 guard let photo = draft.photo else { notice = "請先選一張照片"; return }
                 object["photo"] = photo.base64EncodedString()
             }
             let data = try JSONSerialization.data(withJSONObject:object)
-            guard service.sendFace(data) else { notice = "設定已儲存。請確認手錶已連線，等傳輸完成後再套用。"; return }
+            guard service.sendPairedCommand(data) else { notice = "設定已儲存。請確認手錶已連線，等傳輸完成後再套用。"; return }
+            requiresEdges = draft.edgeFields.contains { $0 != "none" }
             ticket = id; sending = true; notice = "已送出，等待手錶確認…"
             Task {
                 try? await Task.sleep(nanoseconds:60_000_000_000)
@@ -99,6 +111,10 @@ final class GallerySettings: ObservableObject {
         }
         guard let id = ticket, (reply["request"] as? String).flatMap(UUID.init(uuidString:)) == id else { return }
         ticket = nil; sending = false
+        if requiresEdges && (reply["edgeVersion"] as? Int ?? 0) < 1 {
+            notice = "請先更新手錶橋接到 0.8.1，再套用外圈資訊。"
+            return
+        }
         if reply["ok"] as? Bool == true, let face = reply["face"] as? String {
             applied = face; UserDefaults.standard.set(face,forKey:"watch.gallery.applied")
             notice = "手錶已儲存這款錶盤設定"
@@ -148,6 +164,7 @@ private struct FacePreview: View {
     let draft: FaceDraft
     @ObservedObject var model: WatchLinkModel
     let art:UIImage?
+    var editEdge: ((Int) -> Void)? = nil
     func field(_ key:String) -> String {
         switch key {
         case "date": return Date().formatted(.dateTime.month().day())
@@ -155,6 +172,53 @@ private struct FacePreview: View {
         case "battery": return (model.watchStatus?.battery).flatMap { $0 >= 0 ? "\($0)%" : nil } ?? "電量 —"
         case "weather": return model.weather.map { "\(Int($0.tempC.rounded()))°" } ?? "天氣 —"
         default: return ""
+        }
+    }
+    private func edgeColor(_ key: String) -> Color {
+        switch key { case "battery": return .green; case "steps": return .cyan; case "heart": return .pink; case "weather": return .yellow; default: return .white }
+    }
+    private func edgeProgress(_ key:String) -> Double {
+        if key == "battery" { return min(1, max(0, Double(model.watchStatus?.battery ?? 0) / 100)) }
+        if key == "steps" { return min(1, max(0, Double(model.todaySteps) / Double(max(1,model.stepGoal)))) }
+        return 1
+    }
+    private func edgeText(_ key:String) -> String {
+        if key == "heart" {
+            guard let value=model.watchStatus?.bpm, let at=model.watchStatus?.bpmAtMs,
+                  (0...900).contains(Date().timeIntervalSince1970 - Double(at)/1000) else { return "♥ —" }
+            return "♥ " + String(value)
+        }
+        if key == "date" { return Date().formatted(.dateTime.month(.twoDigits).day(.twoDigits)) }
+        return field(key)
+    }
+    @ViewBuilder private func edgeLayer(side:CGFloat) -> some View {
+        ForEach(0..<4, id: \.self) { index in
+            let key = draft.edgeFields[index]
+            let angle = [225.0, 315.0, 135.0, 45.0][index]
+            let rad = angle * .pi / 180
+            let x = side * (0.5 + 0.399 * cos(rad))
+            let y = side * (0.5 + 0.399 * sin(rad))
+            if key != "none" {
+                let tint = edgeColor(key)
+                let progress = edgeProgress(key)
+                Path { path in path.addArc(center: CGPoint(x: side / 2, y: side / 2), radius: side * 0.46, startAngle: .degrees(angle-27), endAngle: .degrees(angle+27), clockwise: false) }
+                    .stroke(.black.opacity(0.8), style: StrokeStyle(lineWidth: side * 0.043, lineCap: .round))
+                if progress > 0 {
+                    Path { path in path.addArc(center: CGPoint(x: side / 2, y: side / 2), radius: side * 0.46, startAngle: .degrees(angle-27), endAngle: .degrees(angle-27+54*progress), clockwise: false) }
+                        .stroke(tint, style: StrokeStyle(lineWidth: side * 0.012, lineCap: .round))
+                }
+                Text(edgeText(key)).font(.system(size: side * 0.043, weight: .semibold)).padding(.horizontal, 3)
+                    .background(.black.opacity(0.8), in: Capsule()).position(x:x,y:y)
+            }
+            if let editEdge {
+                Button { editEdge(index) } label: {
+                    if key == "none" {
+                        Image(systemName:"plus.circle.fill").foregroundStyle(.white,.black.opacity(0.68))
+                    } else { Color.clear }
+                }.frame(width:44,height:44).contentShape(Rectangle()).buttonStyle(.plain)
+                    .accessibilityLabel(FaceDraft.edgeNames[index] + "外圈")
+                    .position(x:x,y:y)
+            }
         }
     }
     var body: some View {
@@ -184,13 +248,14 @@ private struct FacePreview: View {
                 }
                 if let art, face.mechanical {Image(uiImage:art).resizable().scaledToFit()}
                 if !face.mechanical { Text("10:08").font(.system(size:side*0.22,weight:.semibold,design:.rounded)).monospacedDigit() }
+                edgeLayer(side:side)
                 ForEach([0,1],id:\.self) { n in
                     let value=field(n == 0 ? draft.top:draft.bottom)
                     if !value.isEmpty { Text(value).font(.system(size:side*0.06,weight:.semibold)).padding(.horizontal,side*0.025)
                         .background(.black.opacity(0.65),in:Capsule()).position(x:side/2,y:side*(n == 0 ? 0.27:0.81)) }
                 }
             }.foregroundStyle(.white).frame(width:side,height:side).clipShape(Circle()).frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.aspectRatio(1,contentMode:.fit).accessibilityHidden(true)
+        }.aspectRatio(1,contentMode:.fit).accessibilityHidden(editEdge == nil)
     }
 }
 
@@ -200,6 +265,8 @@ private struct FaceEditor: View {
     let face:GalleryFace
     @State private var draft: FaceDraft
     @State private var picker: PhotosPickerItem?
+    @State private var editingEdge = 0
+    @State private var choosingEdge = false
     @State private var loadingPhoto=false
     init(model:WatchLinkModel,settings:GallerySettings,face:GalleryFace) {
         self.model=model; self.settings=settings; self.face=face
@@ -208,7 +275,9 @@ private struct FaceEditor: View {
     var body: some View {
         Form {
             Section {
-                FacePreview(face:face,draft:draft,model:model,art:settings.thumbnails[face.id]).frame(height:208).frame(maxWidth:.infinity)
+                FacePreview(face:face,draft:draft,model:model,art:settings.thumbnails[face.id], editEdge: { index in
+                    editingEdge = index; choosingEdge = true
+                }).frame(height:208).frame(maxWidth:.infinity)
             } footer: { Text(face.mechanical && settings.thumbnails[face.id] == nil ? "配置示意 · 連錶後讀取原錶盤預覽" : "配置預覽 · 手錶顯示當地時間") }
             if face.id == "photo" {
                 Section {
@@ -220,14 +289,31 @@ private struct FaceEditor: View {
                 fieldPicker("上方欄位",selection:$draft.top)
                 fieldPicker("下方欄位",selection:$draft.bottom)
             }
+            Section("外圈資訊") {
+                ForEach(0..<4,id:\.self) { index in
+                    Button {
+                        editingEdge = index
+                        choosingEdge = true
+                    } label: {
+                        HStack { Text(FaceDraft.edgeNames[index]); Spacer()
+                            Text(FaceDraft.edgeOptions.first { $0.0 == draft.edgeFields[index] }?.1 ?? "不顯示").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
             Section { Toggle("自動啟動流暢版",isOn:$draft.smooth) }
                 footer:{ Text("只套用到這一款。關閉後，抬腕時使用原生錶面。") }
             Section {
-                Button("套用到手錶") { settings.apply(draft,face:face,service:model.service) }
+                Button("套用到手錶") { settings.apply(draft,face:face,service:model.service,stepGoal:model.stepGoal) }
                     .disabled(settings.sending || loadingPhoto || (face.id == "photo" && draft.photo == nil))
                 if !settings.notice.isEmpty { Text(settings.notice).font(.footnote) }
             }
         }.navigationTitle(face.title)
+        .confirmationDialog(FaceDraft.edgeNames[editingEdge] + "外圈資訊",isPresented:$choosingEdge,titleVisibility:.visible) {
+            ForEach(FaceDraft.edgeOptions,id:\.0) { item in
+                Button(item.1) { draft.edgeFields[editingEdge] = item.0 }
+            }
+        }
         .onChange(of:draft) { _, next in
             do { try settings.save(next,for:face.id) } catch { settings.notice="手機無法儲存這款錶盤的設定" }
         }
