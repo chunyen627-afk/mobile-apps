@@ -5,6 +5,7 @@ struct FreeFace: Identifiable, Codable {
     let slug: String
     let name: String
     let kind: String
+    let preview: URL?
     var id: String { slug }
     var url: URL { URL(string:"https://faceoff.watch/faces/")!.appendingPathComponent(slug) }
 }
@@ -14,7 +15,8 @@ struct FreeFace: Identifiable, Codable {
     @Published private(set) var busy = false
     @Published private(set) var message = ""
     @Published private(set) var checked: Date?
-    private struct Cache: Codable { let at:Date; let items:[FreeFace] }
+    private struct Cache: Codable { let at: Date; let items: [FreeFace] }
+    private var updateTask: Task<Void, Never>?
     private let file = URL.cachesDirectory.appendingPathComponent("free-watch7-catalogue.json")
     init() {
         if let data=try? Data(contentsOf:file), let cache=try? JSONDecoder().decode(Cache.self,from:data) {
@@ -50,44 +52,91 @@ struct FreeFace: Identifiable, Codable {
         let analog=words.contains("analog"), digital=words.contains("digital")
         let kind = words.contains("hybrid") || (analog && digital) ? "混合" : analog ? "指針" : digital ? "數位" :
             words.contains("photo") ? "照片" : "其他"
-        return FreeFace(slug:slug,name:name,kind:kind)
+        let path = captures(#"<img\b[^>]*\bsrc="(/public/uploads/watchfaces/previews/[a-zA-Z0-9._?=/-]+)"[^>]*alt="[^"]*Normal[^"]*""#, in: html).first
+        let preview = path.flatMap { URL(string: "https://faceoff.watch" + $0) }
+        return FreeFace(slug: slug, name: name, kind: kind, preview: preview)
     }
-    func refresh(force:Bool=false) async {
-        guard !busy, force || checked.map({ Date().timeIntervalSince($0)>86_400 }) != false else {return}
-        busy=true;defer{busy=false}
-        do {
-            let index=try await page("watch-faces/galaxy-watch")
-            let slugs=Set(captures(#"<h3>\s*<a href="https://faceoff\.watch/faces/([a-z0-9-]+)">"#,in:index))
-            guard !slugs.isEmpty else {throw URLError(.cannotParseResponse)}
-            var found=[FreeFace](), errors=0
-            for slug in slugs.sorted().prefix(80) {
-                try Task.checkCancellation()
-                do { if let entry=try await read(slug) {found.append(entry)} } catch { errors+=1 }
+    func refresh(force: Bool = false) {
+        guard updateTask == nil else { return }
+        if !force, let checked, Date().timeIntervalSince(checked) < 86_400 { return }
+        busy = true
+        updateTask = Task {
+            defer { busy = false; updateTask = nil }
+            do {
+                let index = try await page("watch-faces/galaxy-watch")
+                let slugs = Set(captures(#"<h3>\s*<a href="https://faceoff\.watch/faces/([a-z0-9-]+)">"#, in: index))
+                guard !slugs.isEmpty else { throw URLError(.cannotParseResponse) }
+                var found = [FreeFace]()
+                var unavailable = 0
+                for slug in slugs.sorted() {
+                    do {
+                        if let face = try await read(slug) { found.append(face) }
+                    } catch {
+                        unavailable += 1
+                    }
+                }
+                // Keep the last complete list if a detail page could not be checked.
+                if unavailable > 0 {
+                    if checked == nil { items = sorted(found) }
+                    message = checked == nil ? "部分來源暫時無法核對，先顯示已確認的款式。" : "部分來源無法核對，顯示上次完整清單。"
+                    return
+                }
+                let now = Date()
+                items = sorted(found)
+                let data = try JSONEncoder().encode(Cache(at: now, items: items))
+                try data.write(to: file, options: .atomic)
+                checked = now
+                message = found.isEmpty ? "這次沒有查到符合條件的免費錶盤。" : ""
+            } catch {
+                message = "暫時無法更新，請稍後重試。"
             }
-            try Task.checkCancellation()
-            guard errors<slugs.count else {throw URLError(.cannotLoadFromNetwork)}
-            let now=Date()
-            items=found.sorted{$0.name.localizedStandardCompare($1.name) == .orderedAscending}
-            checked=now
-            message=errors > 0 ? "部分來源暫時無法核對" : ""
-            try JSONEncoder().encode(Cache(at:now,items:items)).write(to:file,options:.atomic)
-        } catch { if !Task.isCancelled {message="暫時無法更新，請稍後重試。"} }
+        }
+    }
+
+    private func sorted(_ faces: [FreeFace]) -> [FreeFace] {
+        faces.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }
 
 struct FreeFaceList: View {
-    @ObservedObject var catalogue:FreeFaceCatalogue
+    @ObservedObject var catalogue: FreeFaceCatalogue
+
     var body: some View {
         List {
             Section {
-                Text("來源為 Face-Off。依來源頁面的免費標示、最低 Android 版本與錶盤格式篩選；開啟款式可查看原作者的下載及安裝方式。")
-                if let date=catalogue.checked {Text("上次核對 "+date.formatted()).font(.caption)}
-                if catalogue.busy {ProgressView("核對免費款式")} else {Button("重新整理"){Task{await catalogue.refresh(force:true)}}}
-                if !catalogue.message.isEmpty {Text(catalogue.message)}
+                Text("Face-Off 上標示免費、版本符合 Watch7 的錶盤。點選款式可查看作者的安裝方式。")
+                if let date = catalogue.checked { Text("上次核對 " + date.formatted()).font(.caption) }
+                if catalogue.busy {
+                    ProgressView("核對免費款式")
+                } else {
+                    Button("重新整理") { catalogue.refresh(force: true) }
+                }
+                if !catalogue.message.isEmpty { Text(catalogue.message) }
             }
-            ForEach(["指針","數位","混合","照片","其他"],id:\.self) { kind in
-                let entries=catalogue.items.filter{$0.kind==kind}
-                if !entries.isEmpty {Section(kind){ForEach(entries){f in Link(f.name,destination:f.url)}}}
+            ForEach(["指針", "數位", "混合", "照片", "其他"], id: \.self) { kind in
+                let entries = catalogue.items.filter { $0.kind == kind }
+                if !entries.isEmpty {
+                    Section(kind + "（" + String(entries.count) + "）") {
+                        ForEach(entries) { face in
+                            Link(destination: face.url) {
+                                HStack(spacing: 12) {
+                                    AsyncImage(url: face.preview) { phase in
+                                        if let image = phase.image {
+                                            image.resizable().scaledToFit()
+                                        } else {
+                                            Image(systemName: "applewatch").foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(width: 44, height: 44)
+                                    .accessibilityHidden(true)
+                                    Text(face.name)
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }.navigationTitle("免費錶盤資源")
     }

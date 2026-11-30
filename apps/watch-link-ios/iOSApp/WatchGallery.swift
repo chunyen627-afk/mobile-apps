@@ -138,7 +138,7 @@ struct WatchGallery: View {
                 NavigationLink { FreeFaceList(catalogue:resources) } label: { Label("免費錶盤資源",systemImage:"square.and.arrow.down") }
             }.padding()
         }.background(Color(.systemGroupedBackground)).navigationTitle("錶盤圖庫")
-        .task { if !model.isDemo { await resources.refresh() } }
+        .task { if !model.isDemo { resources.refresh() } }
         .task(id:service.subscribers) { if !model.isDemo {await settings.fetchThumbnails(service)} }
     }
 }
