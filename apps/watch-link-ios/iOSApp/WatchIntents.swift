@@ -64,6 +64,19 @@ struct NavigateOnWatchIntent: AppIntent {
     }
 }
 
+struct ImportGoogleWatchPlaceIntent: AppIntent {
+    static var title: LocalizedStringResource = "接收 Google 地圖地點"
+    static var description = IntentDescription("從分享選單中的捷徑接收地點連結，開啟工具箱核對後送往手錶。")
+    static var openAppWhenRun = true
+    @Parameter(title: "地點連結") var link: URL
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard SharedMapPlace.allowed(link) else { return .result(dialog: "請分享 Google 地圖的地點連結。") }
+        UserDefaults.standard.set("watch",forKey:"toolbox.tool")
+        UserDefaults.standard.set(link.absoluteString,forKey:"watch.hub.shared-map")
+        return .result(dialog:"請在工具箱確認目的地。")
+    }
+}
+
 struct WatchLinkShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(

@@ -8,6 +8,10 @@ struct WatchLinkContentView: View {
     @ObservedObject var model: WatchLinkModel
     @ObservedObject var service: PeripheralService
 
+    @AppStorage("watch.hub.quick.v1") private var quick = "map,gallery,power"
+    @AppStorage("watch.hub.shared-map") private var sharedMap = ""
+    @State private var presentMap = false
+
     private var connected: Bool { service.subscribers > 0 || model.isDemo }
 
     var body: some View {
@@ -28,7 +32,12 @@ struct WatchLinkContentView: View {
                             Image(systemName:"chevron.right").foregroundStyle(.secondary)
                         }.card()
                     }.buttonStyle(.plain).accessibilityIdentifier("watch-gallery")
+                    quickActions
                     VStack(spacing:0) {
+                        NavigationLink { navigationPage } label: { hubRow("導航與騎乘","location.fill",.teal) }
+                        Divider()
+                        NavigationLink { alertsPage } label: { hubRow("通知與來電","bell.badge.fill",.red) }
+                        Divider()
                         NavigationLink {
                             ScrollView { VStack(spacing:16) {
                                 activityCard
@@ -39,6 +48,8 @@ struct WatchLinkContentView: View {
                         Divider()
                         NavigationLink {
                             ScrollView { VStack(spacing:16) {
+                                NavigationLink { powerPage } label: { hubRow("電量與續航","battery.75",.green) }
+                                NavigationLink { quickEditor } label: { hubRow("編輯首頁捷徑","slider.horizontal.3",.blue) }
                                 actionTiles
                                 Button("設定手錶相機通知") { Task { await WatchCamera.shared.setupNotifications() } }
                                 if !camera.setupText.isEmpty { Text(camera.setupText).font(.footnote) }
@@ -56,7 +67,9 @@ struct WatchLinkContentView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("手錶連結")
-            .toolbar { NavigationLink("導航") { TripView(trip: model.trip, apple: model.appleTrip, service: service) } }
+            .toolbar { NavigationLink("導航") { navigationPage } }
+            .navigationDestination(isPresented: $presentMap) { navigationPage }
+            .onChange(of: sharedMap, initial:true) { _, value in if !value.isEmpty { presentMap = true } }
             .onChange(of: model.calendarEnabled) { _, _ in
                 if !model.isDemo { model.refreshEvents() }
             }
@@ -74,6 +87,46 @@ struct WatchLinkContentView: View {
                 }
             }
         }
+    }
+
+    private var navigationPage: some View { TripView(trip:model.trip, apple:model.appleTrip, service:service, model:model) }
+    private var alertsPage: some View { WatchAlertView(hub:model.hub, service:service) }
+    private var powerPage: some View { WatchPowerView(hub:model.hub, model:model) }
+    private let shortcuts = [("map","地圖","map"),("gallery","錶盤","clock"),("power","電量","battery.75"),("alerts","通知","bell"),("find","尋找","applewatch.radiowaves.left.and.right"),("route","軌跡","figure.walk")]
+    private var keys: [String] {
+        let items = quick.split(separator:",").map(String.init)
+        return Set(items).count == 3 && items.count == 3 && items.allSatisfy { key in shortcuts.contains { $0.0 == key } } ? items : ["map","gallery","power"]
+    }
+    private var quickActions: some View {
+        HStack {
+            ForEach(keys,id:\.self) { key in
+                if let item = shortcuts.first(where:{$0.0 == key}) {
+                    if key == "find" { Button { model.findWatch(on: !model.findingWatch) } label: {
+                        Label(model.findingWatch ? "停止" : item.1,systemImage:item.2).frame(maxWidth:.infinity)
+                    }.disabled(!connected) }
+                    else { NavigationLink {
+                        switch key {
+                        case "map": navigationPage
+                        case "gallery": WatchGallery(model:model,settings:model.gallery,service:service)
+                        case "alerts": alertsPage
+                        case "route": WorkoutRouteView(library:model.routeLibrary)
+                        default: powerPage
+                        }
+                    } label: { Label(item.1,systemImage:item.2).frame(maxWidth:.infinity) } }
+                }
+            }
+        }.font(.subheadline).buttonStyle(.bordered)
+    }
+    private var quickEditor: some View {
+        Form {
+            ForEach(0..<3,id:\.self) { index in
+                Picker("捷徑 \(index+1)",selection:Binding(get:{keys[index]},set:{ value in
+                    var items = keys
+                    if let previous = items.firstIndex(of:value) { items.swapAt(previous,index) } else { items[index] = value }
+                    quick = items.joined(separator:",")
+                })) { ForEach(shortcuts,id:\.0) { Text($0.1).tag($0.0) } }
+            }
+        }.navigationTitle("首頁捷徑")
     }
 
     private func hubRow(_ title:String,_ symbol:String,_ tint:Color) -> some View {
@@ -187,7 +240,7 @@ struct WatchLinkContentView: View {
             .accessibilityIdentifier("find-watch")
 
             NavigationLink {
-                TripView(trip: model.trip, apple: model.appleTrip, service: service)
+                navigationPage
             } label: {
                 tile("手錶導航", "location.north.line.fill", .teal)
             }

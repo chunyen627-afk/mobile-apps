@@ -89,6 +89,7 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
         }
     }
 
+    var onAlertReply: (([String:Any]) -> Void)?
     var onFaceReply: (([String:Any]) -> Void)?
 
     func sendPairedCommand(_ data: Data) -> Bool {
@@ -244,6 +245,9 @@ final class PeripheralService: NSObject, ObservableObject, CBPeripheralManagerDe
     private func handle(_ message: Data, peer: UUID) {
         if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with: message)) as? [String:Any],
            ["face_ack","face_thumb"].contains(reply["t"] as? String ?? "") { onFaceReply?(reply); return }
+        if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with:message)) as? [String:Any], reply["t"] as? String == "alert_reply" {
+            onAlertReply?(reply); return
+        }
         if peers[peer] != nil, let reply = (try? JSONSerialization.jsonObject(with:message)) as? [String:Any], reply["t"] as? String == "watch_map_ack" {
             receivedMapReply(reply); return
         }

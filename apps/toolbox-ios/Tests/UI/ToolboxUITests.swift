@@ -105,11 +105,28 @@ final class ToolboxUITests: XCTestCase {
         XCTAssertTrue(app.switches["自動啟動流暢版"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
+        if !app.buttons["健康與運動"].isHittable { app.swipeUp() }
         app.buttons["健康與運動"].tap()
         let steps = element("watch-steps")
         XCTAssertTrue(steps.waitForExistence(timeout:10) && steps.label.replacingOccurrences(of:",",with:"").contains("5230"))
         snapshot("10-toolbox-watch-dashboard-lower")
 
+    }
+
+    func testWatchHubSettingsAndPower() throws {
+        app.launchArguments.append("-uiTestDemo")
+        app.launch()
+        tab("手錶連結").tap()
+        let alerts = app.buttons["通知與來電"].firstMatch
+        XCTAssertTrue(alerts.waitForExistence(timeout:15))
+        if !alerts.isHittable { app.swipeUp() }
+        alerts.tap()
+        XCTAssertTrue(app.navigationBars["通知與來電"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.switches["自訂提醒"].firstMatch.exists)
+        snapshot("watch-alerts")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["電量"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["電量與續航"].waitForExistence(timeout:5))
     }
 
     func test02SwitchingKeepsEachToolsScreen() throws {

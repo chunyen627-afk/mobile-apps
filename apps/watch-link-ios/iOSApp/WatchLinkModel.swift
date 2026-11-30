@@ -32,6 +32,7 @@ final class WatchLinkModel: ObservableObject {
     /// 給捷徑使用：目前執行中的手錶連結。
     static weak var shared: WatchLinkModel?
     let gallery = GallerySettings()
+    let hub = WatchHub()
     let service = PeripheralService()
     lazy var trip = TripController(service: service)
     lazy var appleTrip = AppleTripController(service: service)
@@ -93,6 +94,9 @@ final class WatchLinkModel: ObservableObject {
             service.onFaceReply = { [weak self] reply in
                 Task { @MainActor in self?.gallery.acknowledge(reply) }
             }
+            service.onAlertReply = { [weak self] reply in
+                Task { @MainActor in self?.hub.reply(reply) }
+            }
             service.start()
         }
         WatchLinkModel.shared = self
@@ -134,6 +138,7 @@ final class WatchLinkModel: ObservableObject {
             }
         case .status(let status):
             watchStatus = status
+            hub.record(status)
             stepHistory = StepHistory.record(stepHistory, day: StepHistory.dayKey(Date(), calendar: .current), steps: status.steps)
             defaults.set(stepHistory, forKey: "watch.stepHistory")
         case .findPhone:

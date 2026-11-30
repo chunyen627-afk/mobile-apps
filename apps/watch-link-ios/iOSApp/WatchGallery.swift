@@ -41,6 +41,13 @@ struct FaceDraft: Codable, Equatable {
     }
 }
 
+struct GalleryPreset: Identifiable, Codable {
+    var id = UUID()
+    let name: String
+    let face: String
+    let draft: FaceDraft
+}
+
 @MainActor
 final class GallerySettings: ObservableObject {
     @Published private(set) var drafts = [String: FaceDraft]()
@@ -52,7 +59,26 @@ final class GallerySettings: ObservableObject {
     private var ticket: UUID?
     private let file = URL.applicationSupportDirectory.appendingPathComponent("watch-face-drafts.json")
 
+    @Published private(set) var presets: [GalleryPreset] = []
+    private let presetFile = URL.applicationSupportDirectory.appendingPathComponent("watch-gallery-presets.json")
+
+    func addPreset(name: String, face: GalleryFace, draft: FaceDraft) {
+        let clean = String(name.trimmingCharacters(in:.whitespacesAndNewlines).prefix(50))
+        guard !clean.isEmpty else { return }
+        persist(presets + [.init(name:clean,face:face.id,draft:draft)])
+    }
+    func removePresets(_ offsets:IndexSet) {
+        var next = presets; next.remove(atOffsets:offsets); persist(next)
+    }
+    private func persist(_ next:[GalleryPreset]) {
+        do {
+            try FileManager.default.createDirectory(at:presetFile.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try JSONEncoder().encode(next).write(to:presetFile,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            presets=next; notice="我的錶盤已儲存"
+        } catch { notice="無法儲存我的錶盤" }
+    }
     init() {
+        if let bytes = try? Data(contentsOf:presetFile), let saved = try? JSONDecoder().decode([GalleryPreset].self,from:bytes) { presets = saved }
         if let data = try? Data(contentsOf:file), let saved = try? JSONDecoder().decode([String:FaceDraft].self,from:data) { drafts = saved }
         for face in GalleryFace.all where face.mechanical {
             thumbnails[face.id] = UIImage(contentsOfFile: Self.thumbURL(face.id).path)
@@ -134,6 +160,18 @@ struct WatchGallery: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
+                NavigationLink {
+                    List {
+                        if settings.presets.isEmpty { Text("在任一款錶盤的編輯頁，將配色、照片、資訊欄位和流暢設定命名儲存。") }
+                        ForEach(settings.presets) { preset in
+                            if let face = GalleryFace.all.first(where:{$0.id == preset.face}) {
+                                NavigationLink { FaceEditor(model:model,settings:settings,face:face,preset:preset.draft) } label: {
+                                    VStack(alignment:.leading) { Text(preset.name); Text(face.title).font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }
+                        }.onDelete(perform:settings.removePresets)
+                    }.navigationTitle("我的錶盤")
+                } label: { Label("我的錶盤",systemImage:"star") }
                 ForEach(["陀飛輪","功能與照片"],id:\.self) { category in
                     Text(category).font(.headline)
                     LazyVGrid(columns:columns,spacing:12) {
@@ -268,9 +306,10 @@ private struct FaceEditor: View {
     @State private var editingEdge = 0
     @State private var choosingEdge = false
     @State private var loadingPhoto=false
-    init(model:WatchLinkModel,settings:GallerySettings,face:GalleryFace) {
+    @State private var presetName = ""
+    init(model:WatchLinkModel,settings:GallerySettings,face:GalleryFace,preset:FaceDraft? = nil) {
         self.model=model; self.settings=settings; self.face=face
-        _draft=State(initialValue:settings.drafts[face.id] ?? FaceDraft(face))
+        _draft=State(initialValue:preset ?? settings.drafts[face.id] ?? FaceDraft(face))
     }
     var body: some View {
         Form {
@@ -300,6 +339,11 @@ private struct FaceEditor: View {
                         }
                     }
                 }
+            }
+            Section("我的錶盤") {
+                TextField("組合名稱",text:$presetName)
+                Button("儲存這組配置") { settings.addPreset(name:presetName,face:face,draft:draft); presetName="" }
+                    .disabled(presetName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || loadingPhoto || (face.id == "photo" && draft.photo == nil))
             }
             Section { Toggle("自動啟動流暢版",isOn:$draft.smooth) }
                 footer:{ Text("只套用到這一款。關閉後，抬腕時使用原生錶面。") }

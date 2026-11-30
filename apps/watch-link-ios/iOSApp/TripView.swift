@@ -84,6 +84,7 @@ struct TripView: View {
     @ObservedObject var trip: TripController
     @ObservedObject var apple: AppleTripController
     @ObservedObject var service: PeripheralService
+    @ObservedObject var model: WatchLinkModel
     @State private var engine = "watch"
 
     var body: some View {
@@ -93,7 +94,7 @@ struct TripView: View {
                 Text("手機導航").tag("phone")
             }.pickerStyle(.segmented).disabled(trip.active || apple.active)
             if engine == "watch" {
-                WatchMapsPanel(search: apple, service: service)
+                WatchMapsPanel(search:apple, service:service, model:model, hub:model.hub)
             } else {
                 PhoneNavigationPanel(trip:trip,apple:apple,service:service)
             }
@@ -129,6 +130,12 @@ private struct PhoneNavigationPanel: View {
 private struct WatchMapsPanel: View {
     @ObservedObject var search: AppleTripController
     @ObservedObject var service: PeripheralService
+    @ObservedObject var model: WatchLinkModel
+    @ObservedObject var hub: WatchHub
+    @AppStorage("watch.hub.shared-map") private var sharedMap = ""
+    @State private var mapLink = ""
+    @State private var importNote = ""
+    @State private var resolving = false
     @State private var confirm: AppleTripController.Place?
 
     var body: some View {
@@ -138,6 +145,11 @@ private struct WatchMapsPanel: View {
                     .disabled(service.subscribers != 1 || service.mapPending)
                 Text("手錶連上手機熱點後，可直接用 Google 地圖；雙按主畫面鍵可語音搜尋。")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                LabeledContent("工具箱藍牙", value:service.receivedRecently ? "手錶已回應" : "等待手錶回應")
+                LabeledContent("手錶網路", value:networkText)
+                NavigationLink("騎乘時的訊息提示") { WatchAlertView(hub:hub, service:service) }
             }
             Section("從手機選目的地") {
                 HStack {
@@ -153,7 +165,7 @@ private struct WatchMapsPanel: View {
                             Text(place.name)
                             Text(place.detail).font(.footnote).foregroundStyle(.secondary)
                         }
-                    }.disabled(service.subscribers != 1 || service.mapPending || search.searching)
+                    }.disabled(service.mapPending || search.searching)
                 }
                 Picker("交通方式",selection:$search.mode) {
                     ForEach(AppleTripController.Mode.allCases) { mode in Text(mode.title).tag(mode) }
@@ -163,14 +175,57 @@ private struct WatchMapsPanel: View {
                 if service.subscribers == 0 { Text("請先連上手錶").foregroundStyle(.secondary) }
                 if !service.mapNotice.isEmpty { Text(service.mapNotice).accessibilityIdentifier("watch-map-status") }
             }
+            Section("常用目的地") {
+                if hub.places.isEmpty { Text("選取地點後，可在確認視窗加入常用。").foregroundStyle(.secondary) }
+                ForEach(hub.places) { saved in Button(saved.title) { confirm = saved.place } }.onDelete(perform:hub.remove)
+            }
+            Section("Google 地圖分享連結") {
+                TextField("貼上地點連結", text:$mapLink).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button(resolving ? "讀取中…" : "辨認地點") { Task { await importLink() } }
+                    .disabled(resolving || mapLink.isEmpty)
+                if !importNote.isEmpty { Text(importNote).font(.footnote) }
+                DisclosureGroup("從 Google 地圖的分享選單使用") {
+                    Text("在 Apple「捷徑」新增「接收 Google 地圖地點」動作，輸入選「捷徑輸入」，開啟「在共享表單中顯示」。之後分享店家給這個捷徑，就會開啟工具箱供你確認。")
+                }.font(.footnote)
+            }
         }.listStyle(.insetGrouped)
+        .onChange(of:sharedMap, initial:true) { _, value in
+            if !value.isEmpty { mapLink = value; sharedMap = ""; Task { await importLink() } }
+        }
         .alert("在手錶開始導航？", isPresented: Binding(get:{ confirm != nil }, set:{ if !$0 { confirm = nil } }), presenting:confirm) { place in
             Button("在手錶開始導航") {
                 let mode = search.mode == .scooter ? "l" : search.mode == .walk ? "w" : "d"
                 service.requestWatchMap(coordinate:place.coordinate,mode:mode)
             }
+            Button("加入常用目的地") { hub.save(place) }
             Button("取消",role:.cancel) {}
         } message: { place in Text(place.name + "\n" + place.detail + "\n" + search.mode.title) }
+    }
+    private var networkText: String {
+        guard service.receivedRecently, let status = model.watchStatus,
+              abs(Date().timeIntervalSince1970 - Double(status.atMs)/1000) < 90 else { return "等待回報" }
+        switch status.network {
+        case "wifi": return "Wi-Fi 可上網"
+        case "online": return "可上網"
+        case "offline": return "沒有網路"
+        case "unverified": return "尚未確認可上網"
+        default: return "無資料"
+        }
+    }
+    @MainActor private func importLink() async {
+        guard !resolving else { return }
+        resolving = true; defer { resolving = false }
+        do {
+            let destination = try await SharedMapPlace.resolve(mapLink)
+            if let point = destination.coordinate {
+                confirm = .init(name:destination.name ?? "Google 地圖地點",
+                                detail:String(format:"%.6f, %.6f",point.latitude,point.longitude), coordinate:point)
+                importNote = "請核對目的地後再送到手錶"
+            } else if let name = destination.name {
+                search.query = name; search.search()
+                importNote = "此連結提供名稱，請從搜尋結果核對地址。"
+            }
+        } catch { importNote = "無法確認目的地。請分享單一店家或圖釘，也可直接搜尋地址。" }
     }
 }
 
