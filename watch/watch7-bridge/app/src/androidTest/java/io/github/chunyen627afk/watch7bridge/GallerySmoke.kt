@@ -29,6 +29,10 @@ fun Instrumentation.checkGallery() {
         val profile=JSONObject().put("t","face_apply").put("face",key).put("request",UUID.randomUUID().toString())
             .put("top","date").put("bottom","battery").put("smooth",smooth)
         if(key=="photo")profile.put("photo",Base64.encodeToString(png,Base64.NO_WRAP))
+        if(key!="tour0") {
+            profile.put("tickEnabled",smooth || key=="day")
+            profile.put("tickVolume",if(key=="day") 0 else if(smooth) 72 else 35)
+        }
         profile.put("edges",org.json.JSONArray(listOf("battery","steps","weather","heart")))
         profile.put("stepGoal",8000)
         val decoder=Reassembler()
@@ -37,6 +41,13 @@ fun Instrumentation.checkGallery() {
         runOnMainSync { bridge.onSnapshot(String(checkNotNull(assembled),Charsets.UTF_8)) }
         val saved=checkNotNull(GalleryFace.current(ctx))
         check(saved.getString("request")==profile.getString("request") && saved.getBoolean("smooth")==smooth)
+        check(saved.opt("tickEnabled")==profile.opt("tickEnabled") && saved.opt("tickVolume")==profile.opt("tickVolume"))
+        for (invalid in listOf(-1,101,"50")) {
+            val invalidProfile=JSONObject(profile.toString()).put("request",UUID.randomUUID().toString())
+                .put("tickEnabled",true).put("tickVolume",invalid)
+            check(!GalleryFace.apply(ctx,invalidProfile))
+            check(GalleryFace.current(ctx)?.getString("request")==profile.getString("request"))
+        }
         val layer=GalleryFace.image(ctx,saved)
         if(key=="photo")check(Color.red(layer.getPixel(20,150)) in 85..95)
         if(key.startsWith("tour")) {

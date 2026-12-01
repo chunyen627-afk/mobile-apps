@@ -37,6 +37,10 @@ internal object GalleryFace {
         val key = data.optString("face")
         if (key !in faces || data.opt("smooth") !is Boolean || data.optString("top") !in fields || data.optString("bottom") !in fields) return false
         UUID.fromString(data.getString("request"))
+        if (data.has("tickEnabled") || data.has("tickVolume")) {
+            val volume = data.opt("tickVolume") as? Int ?: return false
+            if (data.opt("tickEnabled") !is Boolean || volume !in 0..100) return false
+        }
         if (data.has("edges")) {
             val entries = data.optJSONArray("edges") ?: return false
             if (entries.length() != 4 || (0 until 4).any { entries.optString(it) !in edgeFields }) return false
@@ -171,6 +175,11 @@ class GalleryProvider: ContentProvider() {
         return Bundle().apply {
             putString("face",profile.getString("face"))
             putBoolean("smooth",profile.getBoolean("smooth"))
+            if (profile.has("tickEnabled") && profile.has("tickVolume")) {
+                putString("soundRequest",profile.getString("request"))
+                putBoolean("tickEnabled",profile.getBoolean("tickEnabled"))
+                putInt("tickVolume",profile.getInt("tickVolume"))
+            }
             putParcelable("layer",GalleryFace.image(ctx,profile))
         }
     }
