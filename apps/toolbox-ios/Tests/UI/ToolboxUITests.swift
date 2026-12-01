@@ -103,6 +103,20 @@ final class ToolboxUITests: XCTestCase {
         snapshot("gallery-editor")
         if !app.switches["自動啟動流暢版"].exists { app.swipeUp() }
         XCTAssertTrue(app.switches["自動啟動流暢版"].exists)
+        for _ in 0..<3 where !app.sliders["走時聲音量"].isHittable { app.swipeUp() }
+        let volume = app.sliders["走時聲音量"]
+        XCTAssertTrue(volume.isHittable)
+        volume.adjust(toNormalizedSliderPosition: 0.35)
+        let chosen = volume.value as? String
+        XCTAssertNotNil(chosen)
+        app.navigationBars.buttons.firstMatch.tap()
+        element("gallery-tour1").tap()
+        for _ in 0..<4 where !volume.isHittable { app.swipeUp() }
+        XCTAssertNotEqual(volume.value as? String, chosen)
+        app.navigationBars.buttons.firstMatch.tap()
+        element("gallery-tour0").tap()
+        for _ in 0..<4 where !volume.isHittable { app.swipeUp() }
+        XCTAssertEqual(volume.value as? String, chosen)
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
         if !app.buttons["健康與運動"].isHittable { app.swipeUp() }
@@ -124,15 +138,19 @@ final class ToolboxUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["通知與來電"].waitForExistence(timeout:5))
         let custom = app.switches["custom-line"].firstMatch
         XCTAssertTrue(custom.waitForExistence(timeout:5))
+        func flip(_ toggle: XCUIElement) {
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        }
         for _ in 0..<2 {
-            custom.tap()
+            flip(custom)
             let receive = app.switches["receive-line"].firstMatch
             XCTAssertTrue(receive.waitForExistence(timeout:3))
-            receive.tap()
+            flip(receive)
             XCTAssertFalse(app.switches["vibrate-line"].exists)
-            receive.tap()
-            app.switches["vibrate-line"].firstMatch.tap()
-            custom.tap()
+            flip(receive)
+            flip(app.switches["vibrate-line"].firstMatch)
+            flip(custom)
             XCTAssertFalse(receive.exists)
         }
         snapshot("watch-alerts")

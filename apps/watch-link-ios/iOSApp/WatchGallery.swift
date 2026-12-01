@@ -25,6 +25,9 @@ struct FaceDraft: Codable, Equatable {
     var top: String
     var bottom: String
     var photo: Data?
+    var tickEnabled: Bool?
+    var tickVolume: Int?
+    var volumePercent: Int { min(100, max(0, tickVolume ?? 100)) }
     // Optional so the nine drafts saved before build 40 still decode.
     var edges: [String]?
     var edgeFields: [String] {
@@ -111,6 +114,8 @@ final class GallerySettings: ObservableObject {
             let id = UUID()
             var object: [String:Any] = ["t":"face_apply","request":id.uuidString,"face":face.id,"smooth":draft.smooth,"top":draft.top,"bottom":draft.bottom]
             object["edges"] = draft.edgeFields
+            object["tickEnabled"] = draft.tickEnabled ?? face.mechanical
+            object["tickVolume"] = draft.volumePercent
             object["stepGoal"] = stepGoal
             if face.id == "photo" {
                 guard let photo = draft.photo else { notice = "請先選一張照片"; return }
@@ -143,7 +148,9 @@ final class GallerySettings: ObservableObject {
         }
         if reply["ok"] as? Bool == true, let face = reply["face"] as? String {
             applied = face; UserDefaults.standard.set(face,forKey:"watch.gallery.applied")
-            notice = "手錶已儲存這款錶盤設定"
+            notice = (reply["soundVersion"] as? Int ?? 0) >= 1
+                ? "手錶已儲存這款錶盤和走時聲設定"
+                : "錶盤已儲存。走時聲需要手錶橋接 0.8.4 和流暢版 1.10.4。"
         } else { notice = "手錶未能套用，請確認已更新手錶橋接和錶盤。" }
     }
 }
@@ -347,6 +354,19 @@ private struct FaceEditor: View {
             }
             Section { Toggle("自動啟動流暢版",isOn:$draft.smooth) }
                 footer:{ Text("只套用到這一款。關閉後，抬腕時使用原生錶面。") }
+            Section {
+                Toggle("走時聲", isOn: Binding(get: { draft.tickEnabled ?? face.mechanical },
+                                             set: { draft.tickEnabled = $0 }))
+                HStack {
+                    Text("音量")
+                    Slider(value: Binding(get: { Double(draft.volumePercent) },
+                                          set: { draft.tickVolume = Int($0.rounded()) }), in: 0...100, step: 1)
+                        .accessibilityLabel("走時聲音量")
+                        .accessibilityValue("\(draft.volumePercent)%")
+                    Text("\(draft.volumePercent)%").monospacedDigit()
+                }
+            } header: { Text("錶盤音效") }
+              footer: { Text("每款分開記住。按「套用到手錶」後，流暢版顯示時播放，充電時靜音。") }
             Section {
                 Button("套用到手錶") { settings.apply(draft,face:face,service:model.service,stepGoal:model.stepGoal) }
                     .disabled(settings.sending || loadingPhoto || (face.id == "photo" && draft.photo == nil))
