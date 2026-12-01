@@ -36,7 +36,7 @@ jobs:
     if: github.event.repository.private == false
     runs-on: ${{ contains(github.event.head_commit.message, '[intel-runner]') && 'macos-15-intel' || 'macos-15' }}
     # About 14 minutes before the desk remote joined; its 41 UI tests add about 16.
-    timeout-minutes: 80
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-runner]') && 180 || 80 }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       APP_DIR: apps/toolbox-ios
