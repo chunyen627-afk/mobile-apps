@@ -34,7 +34,7 @@ jobs:
   build:
     # Fail closed for private repositories; standard public runners are free.
     if: github.event.repository.private == false
-    runs-on: macos-15
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel-runner]') && 'macos-15-intel' || 'macos-15' }}
     # About 14 minutes before the desk remote joined; its 41 UI tests add about 16.
     timeout-minutes: 80
     env:
