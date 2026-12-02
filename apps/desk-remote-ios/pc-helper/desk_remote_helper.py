@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.106'
+VERSION = '0.5.107'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -3378,8 +3378,12 @@ class WindowsDriver:
     def new_send(self, app, button, text, model=None, effort=None, images=None, mode=None):
         """Opens a new conversation, picks `model`, `effort` and permission `mode` on its empty
         page when given, then pastes each of `images` (file paths) and sends `text`."""
-        self.ask(app, cmd='new_send', name=button, text=text, model=model or '', effort=effort or '',
-                 mode=mode or '', images=list(images or []))
+        answer = self.ask(app, cmd='new_send', name=button, text=text, model=model or '', effort=effort or '',
+                          mode=mode or '', images=list(images or []))
+        # What going home took first (Claude: its other windows minimized, its sidebar shown).
+        homed = answer.get('homed') if isinstance(answer, dict) else None
+        if homed:
+            logging.info('new %s: home first: %s', app, homed if isinstance(homed, str) else '、'.join(map(str, homed)))
 
     def foreground(self):
         """The window in front now (a handle), before an action brings its app up."""

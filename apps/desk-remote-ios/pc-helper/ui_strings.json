@@ -22,6 +22,7 @@
     "mode_extra_buttons": ["不詢問"],
     "stop": "停止",
     "update_prefix": "重新啟動以更新",
+    "sidebar": "顯示側邊欄",
     "menu_suffix": "^的更多選項$"
   },
   "codex": {

@@ -45,6 +45,20 @@ public static class DeskWin {
     }, IntPtr.Zero);
     return found;
   }
+  // Visible, not minimized, titled top-level windows of this process other than `main` (the
+  // app's own second window or quick-entry box over its main window).
+  public static System.Collections.Generic.List<IntPtr> OtherWindows(uint pid, IntPtr main) {
+    var found = new System.Collections.Generic.List<IntPtr>();
+    EnumWindows((h, l) => {
+      uint owner; GetWindowThreadProcessId(h, out owner);
+      if (owner == pid && h != main && IsWindowVisible(h) && !IsIconic(h)) {
+        var t = new System.Text.StringBuilder(256); GetWindowText(h, t, 256);
+        if (t.Length > 0) found.Add(h);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
   // A standard dialog's (#32770) buttons and texts are child windows that managed UI Automation
   // reports only as unnamed panes (a message box, 10/29): read them as windows instead.
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr lParam);
@@ -1864,7 +1878,7 @@ function Press-Popup($c) {
 # navigate (live 12/02): one real click, window up front first. Only when the new-conversation
 # button ($newName) is not on screen. True when the empty new-conversation box shows already.
 function Go-Home($w, $s, $newName) {
-  if (-not $s.home -or (Find-ByName $w $CT::Button $newName)) { return $false }
+  if (-not $s.home -or (Find-NewButton $w $newName)) { return $false }
   $h = Find-ByName $w $CT::Button $s.home
   if (-not $h) { return $false }
   if (-not (Invoke-Element $h)) {
@@ -1877,9 +1891,46 @@ function Go-Home($w, $s, $newName) {
   for ($i = 0; $i -lt 50; $i++) {
     Start-Sleep -Milliseconds 200
     if ($s.new_edit -and (Find-ByName $w $CT::Edit $s.new_edit)) { return $true }
-    if (Find-ByName $w $CT::Button $newName) { Start-Sleep -Milliseconds 500; return $false }
+    if (Find-NewButton $w $newName) { Start-Sleep -Milliseconds 500; return $false }
   }
   return $false
+}
+
+# The new-conversation button: the one of that name that can be invoked. Claude's composer has an
+# add button of the same name that only expands, and it was the only one on screen while
+# Claude's sidebar was hidden (office 12/02).
+function Find-NewButton($w, $name) {
+  $cond = New-Object System.Windows.Automation.AndCondition(
+    (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button)),
+    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $name)))
+  foreach ($b in $w.FindAll($Tree::Descendants, $cond)) {
+    $p = $null
+    if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { return $b }
+  }
+  return $null
+}
+
+# Claude's home (the user 12/02: "Claude too goes home first; it may be covered by its own other
+# windows"): its other windows over the main one are minimized (named in the result), and a
+# hidden sidebar is shown, whose new button opens the new-conversation page from any page
+# (artifacts, scheduled tasks, customize keep the sidebar; office 12/02).
+function Claude-Home($w, $s) {
+  $moved = @()
+  $main = [IntPtr]$w.Current.NativeWindowHandle
+  foreach ($h in [DeskWin]::OtherWindows([uint32]$w.Current.ProcessId, $main)) {
+    $moved += [DeskWin]::Text($h)
+    [DeskWin]::ShowWindow($h, 6) | Out-Null  # SW_MINIMIZE
+  }
+  if ($s.sidebar -and -not (Find-NewButton $w $s.new)) {
+    $t = Find-ByName $w $CT::Button $s.sidebar
+    $p = $null
+    if ($t -and $t.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) {
+      try { $p.Expand() } catch { }
+      for ($i = 0; $i -lt 15 -and -not (Find-NewButton $w $s.new); $i++) { Start-Sleep -Milliseconds 200 }
+      $moved += 'sidebar'
+    }
+  }
+  return $moved
 }
 
 function Run-Command($c) {
@@ -2091,16 +2142,18 @@ function Run-Command($c) {
       $w = Need-Window $c.app
       $fresh = [bool]($s.new_edit -and (Find-ByName $w $CT::Edit $s.new_edit))
       if (-not $fresh) { $fresh = Go-Home $w $s $s.new }
-      return @{ ok = $true; fresh = $fresh; newButton = [bool](Find-ByName $w $CT::Button $s.new); docs = @(Get-Docs $w) }
+      $homed = if ($c.app -eq 'claude') { @(Claude-Home $w $s) } else { @() }
+      return @{ ok = $true; fresh = $fresh; homed = $homed; newButton = [bool](Find-NewButton $w $s.new); docs = @(Get-Docs $w) }
     }
     'new_send' {
       $w = Need-Window $c.app
       # Already on an empty new-conversation page (Codex shows its own box there): use it.
       $fresh = $s.new_edit -and (Find-ByName $w $CT::Edit $s.new_edit)
       if (-not $fresh) { $fresh = Go-Home $w $s $c.name }
+      $homed = if ($c.app -eq 'claude') { @(Claude-Home $w $s) } else { @() }
       if (-not $fresh) {
         $before = @(Get-Docs $w)
-        $b = Find-ByName $w $CT::Button $c.name
+        $b = Find-NewButton $w $c.name
         if (-not $b) { Fail 'not-found' 'new conversation button not found' }
         if (-not (Invoke-Element $b)) { Fail 'not-invokable' 'new conversation button has no invoke pattern' }
         $changed = $false
@@ -2132,7 +2185,7 @@ function Run-Command($c) {
       if ($s.new_edit -and (Find-ByName $w $CT::Edit $s.new_edit)) { $editName = $s.new_edit }
       # Photos from the phone's new-conversation sheet go first, as in a conversation (11/14).
       Paste-Send $w $w $editName $c.text @($c.images)
-      return @{ ok = $true; docs = @(Get-Docs $w); picked = $picked }
+      return @{ ok = $true; docs = @(Get-Docs $w); picked = $picked; homed = $homed }
     }
     'answer' {
       $w = Need-Window $c.app
