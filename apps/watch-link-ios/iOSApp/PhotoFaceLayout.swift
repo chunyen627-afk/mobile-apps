@@ -17,7 +17,8 @@ struct PhotoFaceLayout: Codable, Equatable {
         mutating func setColor(_ color: Color) {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else { return }
-            rgb = (Int((r * 255).rounded()) << 16) | (Int((g * 255).rounded()) << 8) | Int((b * 255).rounded())
+            func channel(_ component: CGFloat) -> Int { Int((min(1, max(0, component)) * 255).rounded()) }
+            rgb = (channel(r) << 16) | (channel(g) << 8) | channel(b)
         }
     }
 
@@ -58,26 +59,28 @@ struct PhotoFaceOverlay: View {
     var body: some View {
         GeometryReader { g in
             let side = min(g.size.width, g.size.height)
-            TimelineView(.periodic(from: .now, by: layout.seconds && layout.time.visible ? 1 : 60)) { tick in
-                Canvas { ctx, size in
-                    let radius = min(size.width, size.height) / 2
-                    for mark in 0..<12 {
-                        let angle = Double(mark) * .pi / 6
-                        var path = Path()
-                        path.move(to: CGPoint(x: radius + sin(angle) * radius * 137 / 160,
-                                              y: radius - cos(angle) * radius * 137 / 160))
-                        path.addLine(to: CGPoint(x: radius + sin(angle) * radius * 149 / 160,
-                                                 y: radius - cos(angle) * radius * 149 / 160))
-                        ctx.stroke(path, with: .color(Color(white: 0.8)), lineWidth: radius * 3 / 160)
+            TimelineView(.periodic(from: Date(timeIntervalSince1970: 0), by: layout.seconds && layout.time.visible ? 1 : 60)) { tick in
+                ZStack {
+                    Canvas { ctx, size in
+                        let radius = min(size.width, size.height) / 2
+                        for mark in 0..<12 {
+                            let angle = Double(mark) * .pi / 6
+                            var path = Path()
+                            path.move(to: CGPoint(x: radius + sin(angle) * radius * 137 / 160,
+                                                  y: radius - cos(angle) * radius * 137 / 160))
+                            path.addLine(to: CGPoint(x: radius + sin(angle) * radius * 149 / 160,
+                                                     y: radius - cos(angle) * radius * 149 / 160))
+                            ctx.stroke(path, with: .color(Color(white: 0.8)), lineWidth: radius * 3 / 160)
+                        }
                     }
-                }
-                ForEach([PhotoFaceLayout.Item.date, .steps, .time]) { item in
-                    let layer = layout[item]
-                    if layer.visible {
-                        Text(verbatim: layout.label(item, now: tick.date, count: steps))
-                            .font(.system(size: side * layer.size, weight: .semibold)).monospacedDigit()
-                            .fixedSize().foregroundStyle(layer.color)
-                            .position(x: side * layer.x, y: side * layer.y)
+                    ForEach([PhotoFaceLayout.Item.date, .steps, .time]) { item in
+                        let layer = layout[item]
+                        if layer.visible {
+                            Text(verbatim: layout.label(item, now: tick.date, count: steps))
+                                .font(.system(size: side * layer.size, weight: .semibold)).monospacedDigit()
+                                .fixedSize().foregroundStyle(layer.color)
+                                .position(x: side * layer.x, y: side * layer.y)
+                        }
                     }
                 }
             }
