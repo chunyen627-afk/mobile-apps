@@ -13,20 +13,25 @@ private struct Dial: View {
     private let art = ["plate", "train", "balance", "cage", "minute", "hour", "cap"]
     private let previewOrigin = Date()
 
+    private func dialSeconds(at date: Date) -> Double {
+        if ProcessInfo.processInfo.arguments.contains("--demo-time") {
+            return 36630 + date.timeIntervalSince(previewOrigin)
+        }
+        let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+        let hours = (parts.hour ?? 0) % 12
+        let minutes = parts.minute ?? 0
+        let wholeSeconds = hours * 3600 + minutes * 60 + (parts.second ?? 0)
+        let time = date.timeIntervalSince1970
+        return Double(wholeSeconds) + (time - floor(time))
+    }
+
     var body: some View {
         TimelineView(.animation(minimumInterval: dim ? 60 : 1.0 / 60.0, paused: phase == .background)) { timeline in
             Canvas { context, size in
                 let scale = min(size.width / 360, size.height / 440)
                 context.translateBy(x: (size.width - 360 * scale) / 2, y: (size.height - 440 * scale) / 2)
                 context.scaleBy(x: scale, y: scale)
-                let time = timeline.date.timeIntervalSince1970
-                let calendar = Calendar.current
-                let clock = calendar.dateComponents([.hour, .minute, .second], from: timeline.date)
-                var seconds = Double((clock.hour ?? 0) % 12 * 3600 + (clock.minute ?? 0) * 60 + (clock.second ?? 0))
-                seconds += time - floor(time)
-                if ProcessInfo.processInfo.arguments.contains("--demo-time") {
-                    seconds = 36630 + timeline.date.timeIntervalSince(previewOrigin)
-                }
+                let seconds = dialSeconds(at: timeline.date)
                 func layer(_ index: Int, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ angle: Double = 0) {
                     var c = context
                     c.translateBy(x: x, y: y)
