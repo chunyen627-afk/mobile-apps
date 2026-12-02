@@ -347,15 +347,13 @@ private struct FaceEditor: View {
                 Section {
                     PhotosPicker(selection:$picker,matching:.images) { Label(draft.photo == nil ? "選擇照片":"更換照片",systemImage:"photo") }
                     if loadingPhoto { ProgressView() }
-                    Toggle("自由配置", isOn: Binding(get: { draft.activePhotoLayout != nil }, set: { enabled in
-                        draft.usePhotoLayout = enabled
-                        if enabled && draft.photoLayout == nil { draft.photoLayout = PhotoFaceLayout() }
-                    }))
+                    Button("編輯照片錶盤") {
+                        workingLayout = draft.photoLayout ?? PhotoFaceLayout()
+                        editingPhotoLayout = true
+                    }.accessibilityIdentifier("photo-layout-editor")
                     if draft.activePhotoLayout != nil {
-                        Button("編輯照片錶盤") {
-                            workingLayout = draft.photoLayout ?? PhotoFaceLayout()
-                            editingPhotoLayout = true
-                        }
+                        Button("使用預設配置") { draft.usePhotoLayout = false }
+                            .accessibilityIdentifier("photo-layout-default")
                     }
                 } footer: { Text("照片會置中裁成圓形，透過藍牙傳到手錶。") }
             }
@@ -403,7 +401,10 @@ private struct FaceEditor: View {
                 if !settings.notice.isEmpty { Text(settings.notice).font(.footnote) }
             }
         }.navigationTitle(face.title)
-        .sheet(isPresented: $editingPhotoLayout, onDismiss: { draft.photoLayout = workingLayout }) {
+        .sheet(isPresented: $editingPhotoLayout, onDismiss: {
+            draft.photoLayout = workingLayout
+            draft.usePhotoLayout = true
+        }) {
             PhotoLayoutEditor(layout: $workingLayout, photo: draft.photo, steps: model.todaySteps)
         }
         .confirmationDialog(FaceDraft.edgeNames[editingEdge] + "外圈資訊",isPresented:$choosingEdge,titleVisibility:.visible) {

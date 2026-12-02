@@ -136,19 +136,23 @@ final class ToolboxUITests: XCTestCase {
         for _ in 0..<5 where !photo.isHittable { app.swipeUp() }
         XCTAssertTrue(photo.isHittable)
         photo.tap()
-        let enable = app.switches["自由配置"].firstMatch
-        for _ in 0..<3 where !enable.isHittable { app.swipeUp() }
-        if enable.value as? String != "1" { enable.tap() }
-        app.buttons["編輯照片錶盤"].tap()
+        let edit = app.buttons["photo-layout-editor"]
+        for _ in 0..<3 where !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        edit.tap()
         let seconds = app.switches["顯示秒數"].firstMatch
         for _ in 0..<5 where !seconds.isHittable { app.swipeUp() }
         XCTAssertTrue(seconds.isHittable)
-        seconds.tap()
-        let expected = try XCTUnwrap(seconds.value as? String)
+        let old = try XCTUnwrap(seconds.value as? String)
+        seconds.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let expected = old == "1" ? "0" : "1"
+        XCTAssertTrue(poll(timeout: 8) { seconds.value as? String == expected })
         app.buttons["完成"].tap()
-        enable.tap()
-        enable.tap()
-        app.buttons["編輯照片錶盤"].tap()
+        let standard = app.buttons["photo-layout-default"]
+        XCTAssertTrue(standard.waitForExistence(timeout: 10))
+        standard.tap()
+        XCTAssertTrue(poll(timeout: 8) { !standard.exists })
+        edit.tap()
         for _ in 0..<5 where !seconds.isHittable { app.swipeUp() }
         XCTAssertEqual(seconds.value as? String, expected)
     }
