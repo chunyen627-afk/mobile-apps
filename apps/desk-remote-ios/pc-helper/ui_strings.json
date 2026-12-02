@@ -35,6 +35,7 @@
     "new": "新對話",
     "new_in_project": "在 {project} 中開始新對話",
     "new_edit": "想做什麼都可以",
+    "home": "首頁",
     "model_prefix": "GPT-",
     "model_strip": "",
     "model_menu_item": "選取模型",

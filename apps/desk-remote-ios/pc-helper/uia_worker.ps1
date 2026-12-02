@@ -1856,6 +1856,32 @@ function Press-Popup($c) {
   return $false
 }
 
+# Home first (the user 12/02: go back to the page that opens a new conversation, pasting
+# anywhere else fails). Codex 26.1120 swaps its whole sidebar for its plugins or scheduled page,
+# with no new-conversation button (home PC 12/02 17:16, twice not-found); its home button leads
+# back to the main view (the last conversation, sidebar and new-conversation button, office
+# 12/02). The button only expands (no Invoke), and expanding it through UI Automation did not
+# navigate (live 12/02): one real click, window up front first. Only when the new-conversation
+# button ($newName) is not on screen. True when the empty new-conversation box shows already.
+function Go-Home($w, $s, $newName) {
+  if (-not $s.home -or (Find-ByName $w $CT::Button $newName)) { return $false }
+  $h = Find-ByName $w $CT::Button $s.home
+  if (-not $h) { return $false }
+  if (-not (Invoke-Element $h)) {
+    Bring-Front $w
+    Start-Sleep -Milliseconds 300
+    $h = Find-ByName $w $CT::Button $s.home
+    if (-not $h) { return $false }
+    Click-Element $w $h 'the home button'
+  }
+  for ($i = 0; $i -lt 50; $i++) {
+    Start-Sleep -Milliseconds 200
+    if ($s.new_edit -and (Find-ByName $w $CT::Edit $s.new_edit)) { return $true }
+    if (Find-ByName $w $CT::Button $newName) { Start-Sleep -Milliseconds 500; return $false }
+  }
+  return $false
+}
+
 function Run-Command($c) {
   $s = $c.strings
   switch ($c.cmd) {
@@ -2061,12 +2087,19 @@ function Run-Command($c) {
       }
       return $r
     }
+    'go_home' {
+      $w = Need-Window $c.app
+      $fresh = [bool]($s.new_edit -and (Find-ByName $w $CT::Edit $s.new_edit))
+      if (-not $fresh) { $fresh = Go-Home $w $s $s.new }
+      return @{ ok = $true; fresh = $fresh; newButton = [bool](Find-ByName $w $CT::Button $s.new); docs = @(Get-Docs $w) }
+    }
     'new_send' {
       $w = Need-Window $c.app
-      $before = @(Get-Docs $w)
       # Already on an empty new-conversation page (Codex shows its own box there): use it.
       $fresh = $s.new_edit -and (Find-ByName $w $CT::Edit $s.new_edit)
+      if (-not $fresh) { $fresh = Go-Home $w $s $c.name }
       if (-not $fresh) {
+        $before = @(Get-Docs $w)
         $b = Find-ByName $w $CT::Button $c.name
         if (-not $b) { Fail 'not-found' 'new conversation button not found' }
         if (-not (Invoke-Element $b)) { Fail 'not-invokable' 'new conversation button has no invoke pattern' }
