@@ -46,6 +46,16 @@ internal object GalleryFace {
             if (entries.length() != 4 || (0 until 4).any { entries.optString(it) !in edgeFields }) return false
             if (data.optInt("stepGoal", 8000) !in 1..100000) return false
         }
+        if (data.has("photoLayout")) {
+            require(key == "photo")
+            PhotoLayout(data.getJSONObject("photoLayout"))
+            // Older renderers silently ignore layout coordinates. Keep the previous
+            // profile intact until both the selected display modes support the editor.
+            require(c.packageManager.getPackageInfo("tw.royaloak.tourbillon", 0).longVersionCode >= 5)
+            if (data.getBoolean("smooth")) {
+                require(c.packageManager.getPackageInfo("tw.royaloak.viewer", 0).longVersionCode >= 24)
+            }
+        }
         if (key == "photo") {
             val encoded = data.getString("photo")
             require(encoded.length <= 128000)
@@ -96,6 +106,10 @@ internal object GalleryFace {
             }
         }
         val bridge=BridgeService.instance
+        data.optJSONObject("photoLayout")?.let {
+            PhotoLayout(it).drawFields(canvas, paint, bridge?.steps?.today?.takeIf { n -> n >= 0 })
+            return bitmap
+        }
         fun value(field:String): String? = when(field) {
             "date" -> LocalDate.now().let { "${it.monthValue}/${it.dayOfMonth}" }
             "battery" -> {
@@ -180,6 +194,7 @@ class GalleryProvider: ContentProvider() {
                 putBoolean("tickEnabled",profile.getBoolean("tickEnabled"))
                 putInt("tickVolume",profile.getInt("tickVolume"))
             }
+            profile.optJSONObject("photoLayout")?.let { putString("photoLayout", it.toString()) }
             putParcelable("layer",GalleryFace.image(ctx,profile))
         }
     }
@@ -196,9 +211,12 @@ class GalleryComplication: ComplicationDataSourceService() {
     override fun onComplicationRequest(request:ComplicationRequest,listener:ComplicationRequestListener) {
         val profile=GalleryFace.current(this)
         if (profile==null) { listener.onComplicationData(NoDataComplicationData());return }
-        val id=PlainComplicationText.Builder(profile.getString("face")).build()
+        val layout = profile.optJSONObject("photoLayout")?.let(::PhotoLayout)
+        val id = PlainComplicationText.Builder(layout?.nativeClock() ?: profile.getString("face")).build()
         val layer=SmallImage.Builder(Icon.createWithBitmap(GalleryFace.image(this,profile)),SmallImageType.PHOTO).build()
         listener.onComplicationData(LongTextComplicationData.Builder(id,PlainComplicationText.Builder("工具箱錶盤").build())
-            .setSmallImage(layer).build())
+            .setSmallImage(layer).apply {
+                layout?.let { setTitle(PlainComplicationText.Builder("layout1").build()) }
+            }.build())
     }
 }
