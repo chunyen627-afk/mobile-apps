@@ -25,6 +25,7 @@ struct FaceDraft: Codable, Equatable {
     var top: String
     var bottom: String
     var photo: Data?
+    var photoLayout: PhotoFaceLayout?
     var tickEnabled: Bool?
     var tickVolume: Int?
     var volumePercent: Int { min(100, max(0, tickVolume ?? 100)) }
@@ -58,6 +59,7 @@ final class GallerySettings: ObservableObject {
     @Published var notice = ""
     @Published private(set) var sending = false
     @Published private(set) var applied: String?
+    private var requiresPhotoLayout = false
     private var requiresEdges = false
     private var ticket: UUID?
     private let file = URL.applicationSupportDirectory.appendingPathComponent("watch-face-drafts.json")
@@ -120,9 +122,13 @@ final class GallerySettings: ObservableObject {
             if face.id == "photo" {
                 guard let photo = draft.photo else { notice = "請先選一張照片"; return }
                 object["photo"] = photo.base64EncodedString()
+                if let layout = draft.photoLayout {
+                    object["photoLayout"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layout))
+                }
             }
             let data = try JSONSerialization.data(withJSONObject:object)
             guard service.sendPairedCommand(data) else { notice = "設定已儲存。請確認手錶已連線，等傳輸完成後再套用。"; return }
+            requiresPhotoLayout = object["photoLayout"] != nil
             requiresEdges = draft.edgeFields.contains { $0 != "none" }
             ticket = id; sending = true; notice = "已送出，等待手錶確認…"
             Task {
@@ -142,6 +148,10 @@ final class GallerySettings: ObservableObject {
         }
         guard let id = ticket, (reply["request"] as? String).flatMap(UUID.init(uuidString:)) == id else { return }
         ticket = nil; sending = false
+        if requiresPhotoLayout && (reply["photoLayoutVersion"] as? Int ?? 0) < 1 {
+            notice = "手錶尚未確認自由配置，請確認橋接與照片錶面版本後再套用。"
+            return
+        }
         if requiresEdges && (reply["edgeVersion"] as? Int ?? 0) < 1 {
             notice = "請先更新手錶橋接到 0.8.1，再套用外圈資訊。"
             return
@@ -275,6 +285,9 @@ private struct FacePreview: View {
                     Image(uiImage:image).resizable().scaledToFill().frame(width:side,height:side).clipped()
                     Color.black.opacity(0.25)
                 }
+                if face.id == "photo", let layout = draft.photoLayout {
+                    PhotoFaceOverlay(layout: layout, steps: model.todaySteps)
+                } else {
                 Canvas { c,size in
                     let s=min(size.width,size.height), center=CGPoint(x:s/2,y:s/2)
                     for i in 0..<60 where face.mechanical || i % 5 == 0 {
@@ -299,6 +312,7 @@ private struct FacePreview: View {
                     if !value.isEmpty { Text(value).font(.system(size:side*0.06,weight:.semibold)).padding(.horizontal,side*0.025)
                         .background(.black.opacity(0.65),in:Capsule()).position(x:side/2,y:side*(n == 0 ? 0.27:0.81)) }
                 }
+                }
             }.foregroundStyle(.white).frame(width:side,height:side).clipShape(Circle()).frame(maxWidth:.infinity,maxHeight:.infinity)
         }.aspectRatio(1,contentMode:.fit).accessibilityHidden(editEdge == nil)
     }
@@ -312,6 +326,8 @@ private struct FaceEditor: View {
     @State private var picker: PhotosPickerItem?
     @State private var editingEdge = 0
     @State private var choosingEdge = false
+    @State private var workingLayout = PhotoFaceLayout()
+    @State private var editingPhotoLayout = false
     @State private var loadingPhoto=false
     @State private var presetName = ""
     init(model:WatchLinkModel,settings:GallerySettings,face:GalleryFace,preset:FaceDraft? = nil) {
@@ -329,8 +345,18 @@ private struct FaceEditor: View {
                 Section {
                     PhotosPicker(selection:$picker,matching:.images) { Label(draft.photo == nil ? "選擇照片":"更換照片",systemImage:"photo") }
                     if loadingPhoto { ProgressView() }
+                    Toggle("自由配置", isOn: Binding(get: { draft.photoLayout != nil }, set: { enabled in
+                        draft.photoLayout = enabled ? (draft.photoLayout ?? PhotoFaceLayout()) : nil
+                    }))
+                    if draft.photoLayout != nil {
+                        Button("編輯照片錶盤") {
+                            workingLayout = draft.photoLayout ?? PhotoFaceLayout()
+                            editingPhotoLayout = true
+                        }
+                    }
                 } footer: { Text("照片會置中裁成圓形，透過藍牙傳到手錶。") }
             }
+            if face.id != "photo" || draft.photoLayout == nil {
             Section("顯示資訊") {
                 fieldPicker("上方欄位",selection:$draft.top)
                 fieldPicker("下方欄位",selection:$draft.bottom)
@@ -346,6 +372,7 @@ private struct FaceEditor: View {
                         }
                     }
                 }
+            }
             }
             Section("我的錶盤") {
                 TextField("組合名稱",text:$presetName)
@@ -373,6 +400,9 @@ private struct FaceEditor: View {
                 if !settings.notice.isEmpty { Text(settings.notice).font(.footnote) }
             }
         }.navigationTitle(face.title)
+        .sheet(isPresented: $editingPhotoLayout, onDismiss: { draft.photoLayout = workingLayout }) {
+            PhotoLayoutEditor(layout: $workingLayout, photo: draft.photo, steps: model.todaySteps)
+        }
         .confirmationDialog(FaceDraft.edgeNames[editingEdge] + "外圈資訊",isPresented:$choosingEdge,titleVisibility:.visible) {
             ForEach(FaceDraft.edgeOptions,id:\.0) { item in
                 Button(item.1) { draft.edgeFields[editingEdge] = item.0 }

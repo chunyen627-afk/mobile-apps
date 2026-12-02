@@ -1,0 +1,146 @@
+import SwiftUI
+import UIKit
+
+struct PhotoFaceLayout: Codable, Equatable {
+    struct Layer: Codable, Equatable {
+        var x: Double = 0.5
+        var y: Double
+        var size: Double
+        var rgb: Int = 0xffffff
+        var visible = true
+
+        var color: Color {
+            Color(.sRGB, red: Double(rgb >> 16 & 255) / 255,
+                  green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
+        }
+
+        mutating func setColor(_ color: Color) {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else { return }
+            rgb = (Int((r * 255).rounded()) << 16) | (Int((g * 255).rounded()) << 8) | Int((b * 255).rounded())
+        }
+    }
+
+    enum Item: String, CaseIterable, Identifiable {
+        case time, date, steps
+        var id: Self { self }
+        var title: String {
+            switch self { case .time: return "時間"; case .date: return "日期"; case .steps: return "步數" }
+        }
+    }
+
+    var time = Layer(y: 0.50, size: 0.16)
+    var date = Layer(y: 0.30, size: 0.07)
+    var steps = Layer(y: 0.72, size: 0.07)
+    var hour24 = true
+    var seconds = false
+    subscript(_ item: Item) -> Layer {
+        get { switch item { case .time: return time; case .date: return date; case .steps: return steps } }
+        set { switch item { case .time: time = newValue; case .date: date = newValue; case .steps: steps = newValue } }
+    }
+
+    func label(_ item: Item, now: Date, count: Int) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute, .second, .month, .day], from: now)
+        switch item {
+        case .time:
+            let h = c.hour ?? 0
+            let hour = hour24 ? String(format: "%02d", h) : String(h % 12 == 0 ? 12 : h % 12)
+            return hour + String(format: ":%02d", c.minute ?? 0) + (seconds ? String(format: ":%02d", c.second ?? 0) : "")
+        case .date: return "\(c.month ?? 1)/\(c.day ?? 1)"
+        case .steps: return "\(count) 步"
+        }
+    }
+}
+
+struct PhotoFaceOverlay: View {
+    let layout: PhotoFaceLayout
+    let steps: Int
+    var body: some View {
+        GeometryReader { g in
+            let side = min(g.size.width, g.size.height)
+            TimelineView(.periodic(from: .now, by: layout.seconds && layout.time.visible ? 1 : 60)) { tick in
+                ForEach(PhotoFaceLayout.Item.allCases) { item in
+                    let layer = layout[item]
+                    if layer.visible {
+                        Text(verbatim: layout.label(item, now: tick.date, count: steps))
+                            .font(.system(size: side * layer.size, weight: .semibold)).monospacedDigit()
+                            .fixedSize().foregroundStyle(layer.color)
+                            .position(x: side * layer.x, y: side * layer.y)
+                    }
+                }
+            }
+        }.allowsHitTesting(false)
+    }
+}
+
+struct PhotoLayoutEditor: View {
+    @Binding var layout: PhotoFaceLayout
+    let photo: Data?
+    let steps: Int
+    @State private var selected = PhotoFaceLayout.Item.time
+    @State private var initialSize: Double?
+    @Environment(\.dismiss) private var dismiss
+    private var layer: Binding<PhotoFaceLayout.Layer> {
+        Binding(get: { layout[selected] }, set: { layout[selected] = $0 })
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    GeometryReader { g in
+                        let side = min(g.size.width, g.size.height)
+                        ZStack {
+                            Circle().fill(.black)
+                            if let photo, let image = UIImage(data: photo) {
+                                Image(uiImage: image).resizable().scaledToFill().opacity(0.75)
+                            }
+                            PhotoFaceOverlay(layout: layout, steps: steps)
+                            ForEach(PhotoFaceLayout.Item.allCases) { item in
+                                let value = layout[item]
+                                if value.visible {
+                                    Text(verbatim: layout.label(item, now: .now, count: steps))
+                                        .font(.system(size: side * value.size, weight: .semibold)).monospacedDigit()
+                                        .foregroundStyle(.clear).padding(3)
+                                        .overlay { if selected == item { RoundedRectangle(cornerRadius: 4).stroke(.white, style: StrokeStyle(dash: [3])) } }
+                                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                        .onTapGesture { selected = item }
+                                        .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("photoCanvas"))
+                                            .onChanged { drag in
+                                                selected = item
+                                                layout[item].x = min(1, max(0, drag.location.x / side))
+                                                layout[item].y = min(1, max(0, drag.location.y / side))
+                                            })
+                                        .position(x: side * value.x, y: side * value.y)
+                                }
+                            }
+                        }.frame(width: side, height: side).clipShape(Circle()).coordinateSpace(name: "photoCanvas")
+                            .simultaneousGesture(MagnifyGesture().onChanged { pinch in
+                                let base = initialSize ?? layout[selected].size
+                                initialSize = base
+                                layout[selected].size = min(0.32, max(0.035, base * pinch.magnification))
+                            }.onEnded { _ in initialSize = nil })
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }.aspectRatio(1, contentMode: .fit)
+                } footer: { Text("拖曳文字調位置，雙指縮放可調整選取文字的大小。") }
+                Section {
+                    Picker("編輯項目", selection: $selected) {
+                        ForEach(PhotoFaceLayout.Item.allCases) { Text($0.title).tag($0) }
+                    }.pickerStyle(.segmented)
+                    Toggle("顯示" + selected.title, isOn: layer.visible)
+                    ColorPicker("文字顏色", selection: Binding(get: { layout[selected].color },
+                                                            set: { layout[selected].setColor($0) }), supportsOpacity: false)
+                    LabeledContent("大小") { Slider(value: layer.size, in: 0.035...0.32) }
+                    LabeledContent("水平位置") { Slider(value: layer.x, in: 0...1) }
+                    LabeledContent("垂直位置") { Slider(value: layer.y, in: 0...1) }
+                    if selected == .time {
+                        Picker("時間格式", selection: $layout.hour24) {
+                            Text("12 小時").tag(false); Text("24 小時").tag(true)
+                        }
+                        Toggle("顯示秒數", isOn: $layout.seconds)
+                    }
+                }
+            }.navigationTitle("照片錶盤編輯器").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
