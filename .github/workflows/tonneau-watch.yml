@@ -31,6 +31,7 @@ jobs:
               for x in (useful[-5:]+s[-4:]): print("::error::"+x.replace("%","%25")[:650])
           PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: apple-watch-se3-preview
           path: apps/tonneau-watch/capture/
