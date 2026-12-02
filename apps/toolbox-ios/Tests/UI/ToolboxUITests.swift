@@ -127,6 +127,32 @@ final class ToolboxUITests: XCTestCase {
 
     }
 
+    func testPhotoFaceEditorRemembersSecondsWhenReenabled() throws {
+        app.launchArguments.append("-uiTestDemo")
+        app.launch()
+        tab("手錶連結").tap()
+        element("watch-gallery").tap()
+        let photo = element("gallery-photo")
+        for _ in 0..<5 where !photo.isHittable { app.swipeUp() }
+        XCTAssertTrue(photo.isHittable)
+        photo.tap()
+        let enable = app.switches["自由配置"].firstMatch
+        for _ in 0..<3 where !enable.isHittable { app.swipeUp() }
+        if enable.value as? String != "1" { enable.tap() }
+        app.buttons["編輯照片錶盤"].tap()
+        let seconds = app.switches["顯示秒數"].firstMatch
+        for _ in 0..<5 where !seconds.isHittable { app.swipeUp() }
+        XCTAssertTrue(seconds.isHittable)
+        seconds.tap()
+        let expected = try XCTUnwrap(seconds.value as? String)
+        app.buttons["完成"].tap()
+        enable.tap()
+        enable.tap()
+        app.buttons["編輯照片錶盤"].tap()
+        for _ in 0..<5 where !seconds.isHittable { app.swipeUp() }
+        XCTAssertEqual(seconds.value as? String, expected)
+    }
+
     func testWatchHubSettingsAndPower() throws {
         app.launchArguments.append("-uiTestDemo")
         app.launch()

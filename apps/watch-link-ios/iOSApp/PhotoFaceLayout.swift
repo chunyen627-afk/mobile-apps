@@ -59,7 +59,19 @@ struct PhotoFaceOverlay: View {
         GeometryReader { g in
             let side = min(g.size.width, g.size.height)
             TimelineView(.periodic(from: .now, by: layout.seconds && layout.time.visible ? 1 : 60)) { tick in
-                ForEach(PhotoFaceLayout.Item.allCases) { item in
+                Canvas { ctx, size in
+                    let radius = min(size.width, size.height) / 2
+                    for mark in 0..<12 {
+                        let angle = Double(mark) * .pi / 6
+                        var path = Path()
+                        path.move(to: CGPoint(x: radius + sin(angle) * radius * 137 / 160,
+                                              y: radius - cos(angle) * radius * 137 / 160))
+                        path.addLine(to: CGPoint(x: radius + sin(angle) * radius * 149 / 160,
+                                                 y: radius - cos(angle) * radius * 149 / 160))
+                        ctx.stroke(path, with: .color(Color(white: 0.8)), lineWidth: radius * 3 / 160)
+                    }
+                }
+                ForEach([PhotoFaceLayout.Item.date, .steps, .time]) { item in
                     let layer = layout[item]
                     if layer.visible {
                         Text(verbatim: layout.label(item, now: tick.date, count: steps))
@@ -79,6 +91,7 @@ struct PhotoLayoutEditor: View {
     let steps: Int
     @State private var selected = PhotoFaceLayout.Item.time
     @State private var initialSize: Double?
+    @State private var dragOrigin: CGPoint?
     @Environment(\.dismiss) private var dismiss
     private var layer: Binding<PhotoFaceLayout.Layer> {
         Binding(get: { layout[selected] }, set: { layout[selected] = $0 })
@@ -107,9 +120,11 @@ struct PhotoLayoutEditor: View {
                                         .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("photoCanvas"))
                                             .onChanged { drag in
                                                 selected = item
-                                                layout[item].x = min(1, max(0, drag.location.x / side))
-                                                layout[item].y = min(1, max(0, drag.location.y / side))
-                                            })
+                                                let origin = dragOrigin ?? CGPoint(x: value.x, y: value.y)
+                                                dragOrigin = origin
+                                                layout[item].x = min(1, max(0, origin.x + drag.translation.width / side))
+                                                layout[item].y = min(1, max(0, origin.y + drag.translation.height / side))
+                                            }.onEnded { _ in dragOrigin = nil })
                                         .position(x: side * value.x, y: side * value.y)
                                 }
                             }

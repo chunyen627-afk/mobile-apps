@@ -26,6 +26,8 @@ struct FaceDraft: Codable, Equatable {
     var bottom: String
     var photo: Data?
     var photoLayout: PhotoFaceLayout?
+    var usePhotoLayout: Bool?
+    var activePhotoLayout: PhotoFaceLayout? { usePhotoLayout == false ? nil : photoLayout }
     var tickEnabled: Bool?
     var tickVolume: Int?
     var volumePercent: Int { min(100, max(0, tickVolume ?? 100)) }
@@ -122,7 +124,7 @@ final class GallerySettings: ObservableObject {
             if face.id == "photo" {
                 guard let photo = draft.photo else { notice = "請先選一張照片"; return }
                 object["photo"] = photo.base64EncodedString()
-                if let layout = draft.photoLayout {
+                if let layout = draft.activePhotoLayout {
                     object["photoLayout"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layout))
                 }
             }
@@ -285,7 +287,7 @@ private struct FacePreview: View {
                     Image(uiImage:image).resizable().scaledToFill().frame(width:side,height:side).clipped()
                     Color.black.opacity(0.25)
                 }
-                if face.id == "photo", let layout = draft.photoLayout {
+                if face.id == "photo", let layout = draft.activePhotoLayout {
                     PhotoFaceOverlay(layout: layout, steps: model.todaySteps)
                 } else {
                 Canvas { c,size in
@@ -345,10 +347,11 @@ private struct FaceEditor: View {
                 Section {
                     PhotosPicker(selection:$picker,matching:.images) { Label(draft.photo == nil ? "選擇照片":"更換照片",systemImage:"photo") }
                     if loadingPhoto { ProgressView() }
-                    Toggle("自由配置", isOn: Binding(get: { draft.photoLayout != nil }, set: { enabled in
-                        draft.photoLayout = enabled ? (draft.photoLayout ?? PhotoFaceLayout()) : nil
+                    Toggle("自由配置", isOn: Binding(get: { draft.activePhotoLayout != nil }, set: { enabled in
+                        draft.usePhotoLayout = enabled
+                        if enabled && draft.photoLayout == nil { draft.photoLayout = PhotoFaceLayout() }
                     }))
-                    if draft.photoLayout != nil {
+                    if draft.activePhotoLayout != nil {
                         Button("編輯照片錶盤") {
                             workingLayout = draft.photoLayout ?? PhotoFaceLayout()
                             editingPhotoLayout = true
@@ -356,7 +359,7 @@ private struct FaceEditor: View {
                     }
                 } footer: { Text("照片會置中裁成圓形，透過藍牙傳到手錶。") }
             }
-            if face.id != "photo" || draft.photoLayout == nil {
+            if face.id != "photo" || draft.activePhotoLayout == nil {
             Section("顯示資訊") {
                 fieldPicker("上方欄位",selection:$draft.top)
                 fieldPicker("下方欄位",selection:$draft.bottom)
