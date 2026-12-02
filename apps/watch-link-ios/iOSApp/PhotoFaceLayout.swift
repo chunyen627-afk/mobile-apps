@@ -53,34 +53,47 @@ struct PhotoFaceLayout: Codable, Equatable {
     }
 }
 
+private struct PhotoMinuteMarks: Shape {
+    func path(in rect: CGRect) -> Path {
+        let radius: CGFloat = min(rect.width, rect.height) / 2
+        let inner: CGFloat = radius * (137.0 / 160.0)
+        let outer: CGFloat = radius * (149.0 / 160.0)
+        var path = Path()
+        for mark in 0..<12 {
+            let angle: Double = Double(mark) * Double.pi / 6
+            let dx = CGFloat(sin(angle))
+            let dy = CGFloat(-cos(angle))
+            path.move(to: CGPoint(x: rect.midX + dx * inner, y: rect.midY + dy * inner))
+            path.addLine(to: CGPoint(x: rect.midX + dx * outer, y: rect.midY + dy * outer))
+        }
+        return path
+    }
+}
+
 struct PhotoFaceOverlay: View {
     let layout: PhotoFaceLayout
     let steps: Int
+    private let order: [PhotoFaceLayout.Item] = [.date, .steps, .time]
+
+    @ViewBuilder private func label(_ item: PhotoFaceLayout.Item, at now: Date, side: CGFloat) -> some View {
+        let layer = layout[item]
+        if layer.visible {
+            Text(verbatim: layout.label(item, now: now, count: steps))
+                .font(.system(size: side * CGFloat(layer.size), weight: .semibold)).monospacedDigit()
+                .fixedSize().foregroundStyle(layer.color)
+                .position(x: side * CGFloat(layer.x), y: side * CGFloat(layer.y))
+        }
+    }
+
     var body: some View {
-        GeometryReader { g in
-            let side = min(g.size.width, g.size.height)
-            TimelineView(.periodic(from: Date(timeIntervalSince1970: 0), by: layout.seconds && layout.time.visible ? 1 : 60)) { tick in
-                ZStack {
-                    Canvas { ctx, size in
-                        let radius = min(size.width, size.height) / 2
-                        for mark in 0..<12 {
-                            let angle = Double(mark) * .pi / 6
-                            var path = Path()
-                            path.move(to: CGPoint(x: radius + sin(angle) * radius * 137 / 160,
-                                                  y: radius - cos(angle) * radius * 137 / 160))
-                            path.addLine(to: CGPoint(x: radius + sin(angle) * radius * 149 / 160,
-                                                     y: radius - cos(angle) * radius * 149 / 160))
-                            ctx.stroke(path, with: .color(Color(white: 0.8)), lineWidth: radius * 3 / 160)
-                        }
-                    }
-                    ForEach([PhotoFaceLayout.Item.date, .steps, .time]) { item in
-                        let layer = layout[item]
-                        if layer.visible {
-                            Text(verbatim: layout.label(item, now: tick.date, count: steps))
-                                .font(.system(size: side * layer.size, weight: .semibold)).monospacedDigit()
-                                .fixedSize().foregroundStyle(layer.color)
-                                .position(x: side * layer.x, y: side * layer.y)
-                        }
+        GeometryReader { geometry in
+            let side: CGFloat = min(geometry.size.width, geometry.size.height)
+            let interval: TimeInterval = layout.seconds && layout.time.visible ? 1 : 60
+            ZStack {
+                PhotoMinuteMarks().stroke(Color(white: 0.8), lineWidth: side * (3.0 / 320.0))
+                TimelineView(.periodic(from: Date(timeIntervalSince1970: 0), by: interval)) { tick in
+                    ZStack {
+                        ForEach(order) { item in label(item, at: tick.date, side: side) }
                     }
                 }
             }
