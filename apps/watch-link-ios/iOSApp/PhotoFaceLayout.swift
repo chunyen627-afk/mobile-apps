@@ -157,18 +157,25 @@ struct PhotoLayoutEditor: View {
                     Picker("編輯項目", selection: $selected) {
                         ForEach(PhotoFaceLayout.Item.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.segmented)
+                    if selected == .time {
+                        Picker("時間格式", selection: $layout.hour24) {
+                            Text("12 小時").tag(false); Text("24 小時").tag(true)
+                        }
+                        Button {
+                            layout.seconds.toggle()
+                        } label: {
+                            LabeledContent("秒數", value: layout.seconds ? "顯示" : "隱藏")
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier(layout.seconds ? "photo-seconds-visible" : "photo-seconds-hidden")
+                    }
                     Toggle("顯示" + selected.title, isOn: layer.visible)
                     ColorPicker("文字顏色", selection: Binding(get: { layout[selected].color },
                                                             set: { layout[selected].setColor($0) }), supportsOpacity: false)
                     LabeledContent("大小") { Slider(value: layer.size, in: 0.035...0.32) }
                     LabeledContent("水平位置") { Slider(value: layer.x, in: 0...1) }
                     LabeledContent("垂直位置") { Slider(value: layer.y, in: 0...1) }
-                    if selected == .time {
-                        Picker("時間格式", selection: $layout.hour24) {
-                            Text("12 小時").tag(false); Text("24 小時").tag(true)
-                        }
-                        Toggle("顯示秒數", isOn: $layout.seconds)
-                    }
+
                 }
             }.navigationTitle("照片錶盤編輯器").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

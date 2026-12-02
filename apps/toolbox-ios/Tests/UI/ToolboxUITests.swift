@@ -140,21 +140,23 @@ final class ToolboxUITests: XCTestCase {
         for _ in 0..<3 where !edit.isHittable { app.swipeUp() }
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
         edit.tap()
-        let seconds = app.switches["顯示秒數"].firstMatch
-        for _ in 0..<5 where !seconds.isHittable { app.swipeUp() }
-        XCTAssertTrue(seconds.isHittable)
-        let old = try XCTUnwrap(seconds.value as? String)
-        seconds.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        let expected = old == "1" ? "0" : "1"
-        XCTAssertTrue(poll(timeout: 8) { seconds.value as? String == expected })
+        let visible = app.buttons["photo-seconds-visible"]
+        let hidden = app.buttons["photo-seconds-hidden"]
+        for _ in 0..<4 where !visible.isHittable && !hidden.isHittable { app.swipeUp() }
+        let wasVisible = visible.exists
+        let before = wasVisible ? visible : hidden
+        let after = wasVisible ? hidden : visible
+        XCTAssertTrue(before.isHittable)
+        before.tap()
+        XCTAssertTrue(after.waitForExistence(timeout: 10), "Seconds did not change after tapping the display setting")
         app.buttons["完成"].tap()
         let standard = app.buttons["photo-layout-default"]
         XCTAssertTrue(standard.waitForExistence(timeout: 10))
         standard.tap()
         XCTAssertTrue(poll(timeout: 8) { !standard.exists })
         edit.tap()
-        for _ in 0..<5 where !seconds.isHittable { app.swipeUp() }
-        XCTAssertEqual(seconds.value as? String, expected)
+        for _ in 0..<4 where !after.isHittable { app.swipeUp() }
+        XCTAssertTrue(after.isHittable, "Seconds changed after restoring the saved layout")
     }
 
     func testWatchHubSettingsAndPower() throws {
