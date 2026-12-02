@@ -1,0 +1,38 @@
+name: Tonneau on Apple Watch SE 3
+on:
+  push:
+    branches: [codex/watchos-tonneau-preview]
+    paths: ['apps/tonneau-watch/**', '.github/workflows/tonneau-watch.yml']
+permissions:
+  contents: read
+jobs:
+  simulate:
+    if: github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and record a real SE 3 simulator
+        working-directory: apps/tonneau-watch
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -o pipefail
+          bash tools/simulate.sh 2>&1 | tee "$RUNNER_TEMP/tonneau.log"
+      - name: Report diagnostic
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"tonneau.log"
+          if p.exists():
+              s=p.read_text(errors="replace").splitlines()
+              useful=[x for x in s if "error" in x.lower() or "failed" in x.lower()]
+              for x in (useful[-5:]+s[-4:]): print("::error::"+x.replace("%","%25")[:650])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-watch-se3-preview
+          path: apps/tonneau-watch/capture/
+          if-no-files-found: error
+          retention-days: 14
