@@ -65,6 +65,17 @@ final class IPadLayoutShots: XCTestCase {
         return false
     }
 
+    /// Taps a field until it has the keyboard, then types: one tap on a loaded runner can land
+    /// before the field takes focus, and typing then fails the test outright ("Neither element
+    /// nor any descendant has keyboard focus", iPad run 47109374847, the miner's control password).
+    private func type(_ text: String, into field: XCUIElement) {
+        for _ in 0..<4 {
+            field.tap()
+            if poll(timeout: 3, { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true }) { break }
+        }
+        field.typeText(text)
+    }
+
     private func poll(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
@@ -148,8 +159,7 @@ final class IPadLayoutShots: XCTestCase {
         settings.tap()
         let token = app.secureTextFields["control-token"]
         guard reveal(token, "miner-control-token") else { return }
-        token.tap()
-        token.typeText("ui-test-token")
+        type("ui-test-token", into: token)
         let save = element("control-token-save")
         guard reveal(save, "miner-token-save") else { return }
         save.tap()
@@ -215,8 +225,7 @@ final class IPadLayoutShots: XCTestCase {
             bothOrientations("3e-desk-popup-opened")
             element("popup-toggle").tap()
         }
-        input.tap()
-        input.typeText("iPad layout check")
+        type("iPad layout check", into: input)
         bothOrientations("3f-desk-input-typed")
         app.buttons["chat-send"].tap()
         // The message waits as a queued bubble until the PC's transcript has it.
