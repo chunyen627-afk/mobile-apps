@@ -37,10 +37,21 @@ internal data class PhotoText(val x: Double, val y: Double, val size: Double, va
 }
 
 internal class PhotoLayout(val time: PhotoText, val date: PhotoText, val steps: PhotoText,
-                           val hour24: Boolean, val seconds: Boolean) {
+                           val hour24: Boolean, val seconds: Boolean, val edgeColors: List<Int?> = emptyList()) {
     constructor(o: JSONObject) : this(PhotoText.read(o.getJSONObject("time")),
         PhotoText.read(o.getJSONObject("date")), PhotoText.read(o.getJSONObject("steps")),
-        o.get("hour24") as Boolean, o.get("seconds") as Boolean)
+        o.get("hour24") as Boolean, o.get("seconds") as Boolean, readEdgeColors(o))
+
+    companion object {
+        private fun readEdgeColors(o: JSONObject): List<Int?> {
+            if (!o.has("edgeRGB")) return emptyList()
+            val colors = o.getJSONArray("edgeRGB")
+            require(colors.length() == 4)
+            return List(colors.length()) { i ->
+                if (colors.isNull(i)) null else (colors.get(i) as Int).also { require(it in 0..0xffffff) }
+            }
+        }
+    }
 
     fun drawFields(canvas: Canvas, paint: Paint, count: Int?) {
         val now = LocalDate.now()

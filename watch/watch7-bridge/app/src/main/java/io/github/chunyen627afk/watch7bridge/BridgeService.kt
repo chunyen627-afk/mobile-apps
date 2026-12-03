@@ -365,7 +365,7 @@ class BridgeService : Service(), LinkListener {
                 val ok = runCatching { GalleryFace.apply(this,o) }.getOrDefault(false)
                 val ack = org.json.JSONObject().put("t","face_ack").put("request",o.optString("request"))
                     .put("face",o.optString("face")).put("ok",ok).put("edgeVersion",1)
-                if (ok && o.has("photoLayout")) ack.put("photoLayoutVersion", 1)
+                if (ok && o.has("photoLayout")) ack.put("photoLayoutVersion", 2)
                 if (ok && o.has("tickVolume") && runCatching {
                     packageManager.getPackageInfo("tw.royaloak.viewer",0).longVersionCode >= 23
                 }.getOrDefault(false)) ack.put("soundVersion",1)

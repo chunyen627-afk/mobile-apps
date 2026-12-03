@@ -106,10 +106,7 @@ internal object GalleryFace {
             }
         }
         val bridge=BridgeService.instance
-        data.optJSONObject("photoLayout")?.let {
-            PhotoLayout(it).drawFields(canvas, paint, bridge?.steps?.today?.takeIf { n -> n >= 0 })
-            return bitmap
-        }
+        val layout = data.optJSONObject("photoLayout")?.let(::PhotoLayout)
         fun value(field:String): String? = when(field) {
             "date" -> LocalDate.now().let { "${it.monthValue}/${it.dayOfMonth}" }
             "battery" -> {
@@ -122,13 +119,15 @@ internal object GalleryFace {
         }
         paint.typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         paint.textSize=19f; paint.textAlign=Paint.Align.CENTER
-        for ((name,y) in listOf("top" to 86f,"bottom" to 259f)) {
-            val text=value(data.getString(name)) ?: continue
-            val half=paint.measureText(text)/2+8
-            paint.color=0xb3000000.toInt()
-            canvas.drawRoundRect(160-half,y-13,160+half,y+13,10f,10f,paint)
-            paint.color=Color.WHITE
-            canvas.drawText(text,160f,y-(paint.ascent()+paint.descent())/2,paint)
+        if (layout == null) {
+            for ((name,y) in listOf("top" to 86f,"bottom" to 259f)) {
+                val text=value(data.getString(name)) ?: continue
+                val half=paint.measureText(text)/2+8
+                paint.color=0xb3000000.toInt()
+                canvas.drawRoundRect(160-half,y-13,160+half,y+13,10f,10f,paint)
+                paint.color=Color.WHITE
+                canvas.drawText(text,160f,y-(paint.ascent()+paint.descent())/2,paint)
+            }
         }
         val edges = data.optJSONArray("edges")
         if (edges != null) {
@@ -147,7 +146,8 @@ internal object GalleryFace {
                     "steps" -> (bridge?.steps?.today ?: 0).toFloat() / data.optInt("stepGoal",8000)
                     else -> 1f
                 }.coerceIn(0f,1f)
-                val color = when(field) {
+                val custom = layout?.edgeColors?.getOrNull(index)?.let { it or Color.BLACK }
+                val color = custom ?: when(field) {
                     "battery" -> 0xff50d983.toInt()
                     "steps" -> 0xff56cee2.toInt()
                     "heart" -> 0xffff7a95.toInt()
@@ -170,10 +170,11 @@ internal object GalleryFace {
                 val halfWidth = paint.measureText(label)/2f + 4f
                 paint.color = 0xca000000.toInt()
                 canvas.drawRoundRect(x-halfWidth,y-10f,x+halfWidth,y+10f,8f,8f,paint)
-                paint.color = Color.WHITE
+                paint.color = custom ?: Color.WHITE
                 canvas.drawText(label,x,y-(paint.ascent()+paint.descent())/2f,paint)
             }
         }
+        layout?.drawFields(canvas, paint, bridge?.steps?.today?.takeIf { it >= 0 })
         return bitmap
     }
 }
