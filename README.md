@@ -2,6 +2,18 @@
 
 個人手機 App 專案集。每個 App 有獨立目錄、使用說明與編譯流程。
 
+## iPhone 版本索引
+
+| 專案 | GitHub 開發分支版本 | 來源 |
+| --- | --- | --- |
+| 工具箱 | **0.8.0 build 45**，包含相簿、礦機、桌面遙控、溫濕度與手錶連結。此版新增從 iPhone 更新 Watch7 的功能。 | [專案與使用說明](https://github.com/chunyen627-afk/mobile-apps/tree/claude/toolbox-ios/apps/toolbox-ios) · [已成功建置的未簽署 IPA](https://github.com/chunyen627-afk/mobile-apps/actions/runs/47042391654) |
+| 光盒相簿（獨立版） | 0.3.2 build 5。工具箱沿用相簿的 Bundle ID，已改用工具箱的手機請查看工具箱版本。 | [獨立版專案](https://github.com/chunyen627-afk/mobile-apps/tree/codex/photo-zoom-paused-controls/apps/album-ios) · [建置紀錄](https://github.com/chunyen627-afk/mobile-apps/actions/runs/40054232587) |
+| 礦機狀態 | 0.6.4 build 12 | [專案版本設定](https://github.com/chunyen627-afk/mobile-apps/blob/claude/miner-status-ios-demo/apps/miner-status-ios/project.yml) |
+| 桌面遙控 | 0.6.15 build 27 | [專案版本設定](https://github.com/chunyen627-afk/mobile-apps/blob/claude/desk-remote/apps/desk-remote-ios/project.yml) |
+| 手錶連結 | 0.2.0 build 2 | [專案版本設定](https://github.com/chunyen627-afk/mobile-apps/blob/claude/watch7-bridge/apps/watch-link-ios/project.yml) |
+
+## 過往版本與實機驗證紀錄
+
 0.3.1 保留資料夾索引跨勾選組合重用、手機本機診斷匯出及 VLC 解碼，新增掃描階段診斷並移除影片裁切選項，一律完整等比例顯示。來源 `1d2e425` 通過 34 項單元、5 項模擬器 UI 測試及 Release 封裝，已檢查原生影片、兩種 AVI 與診斷匯出畫面；已覆蓋更新手機，USB 讀回確認 0.3.1／build 4。新版實機功能與長時間穩定性待確認，偶發閃退原因仍未確認。
 
 | App | 平台 | 用途 | 驗證狀態 |
@@ -30,7 +42,7 @@ docs/
 
 STM32 板子相關內容留在 [stm32h7s78-project](https://github.com/chunyen627-afk/stm32h7s78-project)。
 
-## 相簿下載與安裝
+## 相簿 0.3.1 下載與安裝（歷史版本）
 
 先在 macOS CI 的 iPhone 模擬器執行單元測試與實際 UI 操作，保留截圖，通過後才產出供手機更新的 IPA。Windows 本機沒有 Apple iOS 模擬器。模擬器使用人工產生的媒體，不含私人相簿；實際 SMB、iPhone 效能與裝置限定問題仍需實機確認。
 
