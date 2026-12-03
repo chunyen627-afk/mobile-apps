@@ -195,7 +195,10 @@ final class ToolboxUITests: XCTestCase {
         XCTAssertTrue(custom.waitForExistence(timeout:5))
         func flip(_ toggle: XCUIElement) {
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+            // The switch sits at the row's trailing edge: 28 pt in from the right hits it on an
+            // iPhone and on an iPad, whose wider row put 91% of its width left of the switch
+            // (iPad mini run 47095160649: the custom alert never turned on).
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -28, dy: 0)).tap()
         }
         for _ in 0..<2 {
             flip(custom)
