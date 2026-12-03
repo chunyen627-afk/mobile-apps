@@ -262,4 +262,40 @@ final class IPadLayoutShots: XCTestCase {
         guard reveal(gateways, "thermo-gateways") else { return }
         bothOrientations("4e-thermo-settings-gateways")
     }
+
+    // MARK: - Watch link: dashboard, gallery, navigation, tools and the updater
+
+    /// The watch link's screens on its demo data (-uiTestDemo, no watch or Bluetooth needed),
+    /// added with build 45 for an iPad mini (the user 12/03: install the toolbox on an iPad mini).
+    func test5Watch() throws {
+        app.launchArguments += ["-uiTestDemo"]
+        launchAlbum()
+        let watchTab = app.buttons.matching(NSPredicate(format: "label == %@", "手錶連結")).firstMatch
+        guard require(watchTab, 30, "watch-tab") else { return }
+        watchTab.tap()
+        guard require(element("watch-battery"), 15, "watch-dashboard") else { return }
+        bothOrientations("5a-watch-dashboard")
+        let back = { self.app.navigationBars.buttons.firstMatch.tap(); self.settle(1) }
+        let gallery = element("watch-gallery")
+        if reveal(gallery, "watch-gallery") {
+            gallery.tap()
+            if require(element("gallery-tour0"), 10, "watch-gallery-list") { bothOrientations("5b-watch-gallery") }
+            back()
+        }
+        let navigation = app.buttons["導航"].firstMatch
+        if reveal(navigation, "watch-navigation") {
+            navigation.tap()
+            if require(app.buttons["打開手錶 Google 地圖"], 10, "watch-navigation-screen") { bothOrientations("5c-watch-navigation") }
+            back()
+        }
+        let tools = app.buttons["手錶工具"].firstMatch
+        guard reveal(tools, "watch-tools") else { return }
+        tools.tap()
+        let update = app.buttons["更新手錶"].firstMatch
+        guard require(update, 10, "watch-update-entry") else { return }
+        bothOrientations("5d-watch-tools")
+        update.tap()
+        guard require(app.navigationBars["更新手錶"], 10, "watch-update") else { return }
+        bothOrientations("5e-watch-update")
+    }
 }

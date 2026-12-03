@@ -12,7 +12,7 @@ EXPECTED_DESK_TESTS="${EXPECTED_DESK_TESTS:-49}"
 EXPECTED_THERMO_TESTS="${EXPECTED_THERMO_TESTS:-32}"
 EXPECTED_THERMO_GATEWAY_TESTS="${EXPECTED_THERMO_GATEWAY_TESTS:-38}"
 # Plus the 5 iPad layout shots on an iPad (SIM_MATCH).
-if [[ -n "${SIM_MATCH:-}" ]]; then EXPECTED_TOOLBOX_UI_TESTS="${EXPECTED_TOOLBOX_UI_TESTS:-17}"; fi
+if [[ -n "${SIM_MATCH:-}" ]]; then EXPECTED_TOOLBOX_UI_TESTS="${EXPECTED_TOOLBOX_UI_TESTS:-18}"; fi
 EXPECTED_TOOLBOX_UI_TESTS="${EXPECTED_TOOLBOX_UI_TESTS:-12}"
 EXPECTED_ALBUM_UI_TESTS="${EXPECTED_ALBUM_UI_TESTS:-6}"
 EXPECTED_DESK_UI_TESTS="${EXPECTED_DESK_UI_TESTS:-43}"
@@ -149,8 +149,8 @@ if [[ -z "$SIMULATOR_ID" ]]; then
   echo "No ${SIM_MATCH:-iPhone} simulator available; refusing to continue."
   exit 1
 fi
-# The iPad layout shots (Tests/UI/IPadLayoutShots.swift) run on an iPad only: 7 toolbox UI tests on
-# an iPhone, 12 on an iPad.
+# The iPad layout shots (Tests/UI/IPadLayoutShots.swift) run on an iPad only: 12 toolbox UI tests on
+# an iPhone, 18 on an iPad (6 layout shots, the watch link's added with build 45).
 SKIP_TESTS=()
 if [[ -z "${SIM_MATCH:-}" ]]; then
   SKIP_TESTS=(-skip-testing:ToolboxUITests/IPadLayoutShots)
