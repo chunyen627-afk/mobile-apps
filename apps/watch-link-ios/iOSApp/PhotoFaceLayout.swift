@@ -1,6 +1,20 @@
 import SwiftUI
 import UIKit
 
+extension Color {
+    init(photoRGB rgb: Int) {
+        self.init(.sRGB, red: Double(rgb >> 16 & 255) / 255,
+                  green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+
+    var photoRGB: Int? {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        func channel(_ n: CGFloat) -> Int { Int((min(1, max(0, n)) * 255).rounded()) }
+        return (channel(r) << 16) | (channel(g) << 8) | channel(b)
+    }
+}
+
 struct PhotoFaceLayout: Codable, Equatable {
     struct Layer: Codable, Equatable {
         var x: Double = 0.5
@@ -9,16 +23,9 @@ struct PhotoFaceLayout: Codable, Equatable {
         var rgb: Int = 0xffffff
         var visible = true
 
-        var color: Color {
-            Color(.sRGB, red: Double(rgb >> 16 & 255) / 255,
-                  green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
-        }
-
+        var color: Color { Color(photoRGB: rgb) }
         mutating func setColor(_ color: Color) {
-            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else { return }
-            func channel(_ component: CGFloat) -> Int { Int((min(1, max(0, component)) * 255).rounded()) }
-            rgb = (channel(r) << 16) | (channel(g) << 8) | channel(b)
+            if let value = color.photoRGB { rgb = value }
         }
     }
 
@@ -33,6 +40,13 @@ struct PhotoFaceLayout: Codable, Equatable {
     var time = Layer(y: 0.50, size: 0.16)
     var date = Layer(y: 0.30, size: 0.07)
     var steps = Layer(y: 0.72, size: 0.07)
+    // Absent in build 43 presets. A nil entry follows the data type's standard color.
+    var edgeRGB: [Int?]?
+    var edgeColors: [Int?] {
+        get { if let edgeRGB, edgeRGB.count == 4 { return edgeRGB }; return Array(repeating: nil, count: 4) }
+        set { edgeRGB = newValue.contains(where: { $0 != nil }) ? newValue : nil }
+    }
+
     var hour24 = true
     var seconds = false
     subscript(_ item: Item) -> Layer {
@@ -72,13 +86,15 @@ private struct PhotoMinuteMarks: Shape {
 
 struct PhotoFaceOverlay: View {
     let layout: PhotoFaceLayout
-    let steps: Int
+    @ObservedObject var model: WatchLinkModel
+    let edges: [String]
+    var editEdge: ((Int) -> Void)? = nil
     private let order: [PhotoFaceLayout.Item] = [.date, .steps, .time]
 
     @ViewBuilder private func label(_ item: PhotoFaceLayout.Item, at now: Date, side: CGFloat) -> some View {
         let layer = layout[item]
         if layer.visible {
-            Text(verbatim: layout.label(item, now: now, count: steps))
+            Text(verbatim: layout.label(item, now: now, count: model.todaySteps))
                 .font(.system(size: side * CGFloat(layer.size), weight: .semibold)).monospacedDigit()
                 .fixedSize().foregroundStyle(layer.color)
                 .position(x: side * CGFloat(layer.x), y: side * CGFloat(layer.y))
@@ -91,20 +107,24 @@ struct PhotoFaceOverlay: View {
             let interval: TimeInterval = layout.seconds && layout.time.visible ? 1 : 60
             ZStack {
                 PhotoMinuteMarks().stroke(Color(white: 0.8), lineWidth: side * (3.0 / 320.0))
+                GalleryEdgeOverlay(model: model, fields: edges, side: side, colors: layout.edgeColors, editEdge: editEdge)
                 TimelineView(.periodic(from: Date(timeIntervalSince1970: 0), by: interval)) { tick in
                     ZStack {
                         ForEach(order) { item in label(item, at: tick.date, side: side) }
                     }
-                }
+                }.allowsHitTesting(false)
             }
-        }.allowsHitTesting(false)
+        }
     }
 }
 
 struct PhotoLayoutEditor: View {
     @Binding var layout: PhotoFaceLayout
+    @Binding var edges: [String]
     let photo: Data?
-    let steps: Int
+    @ObservedObject var model: WatchLinkModel
+    @State private var selectedEdge = 0
+    @State private var choosingEdge = false
     @State private var selected = PhotoFaceLayout.Item.time
     @State private var initialSize: Double?
     @State private var dragOrigin: CGPoint?
@@ -112,6 +132,33 @@ struct PhotoLayoutEditor: View {
     private var layer: Binding<PhotoFaceLayout.Layer> {
         Binding(get: { layout[selected] }, set: { layout[selected] = $0 })
     }
+    private func chooseEdge(_ index: Int) {
+        selectedEdge = index
+        choosingEdge = true
+    }
+
+    private var outerFields: some View {
+        Section("外圈資訊") {
+            ForEach(FaceDraft.edgeNames.indices, id: \.self) { index in
+                let name = FaceDraft.edgeNames[index]
+                let key = edges[index]
+                Button { chooseEdge(index) } label: {
+                    LabeledContent(name, value: FaceDraft.edgeOptions.first { $0.0 == key }?.1 ?? "不顯示")
+                }
+                if key != "none" {
+                    ColorPicker(name + "外圈顏色", selection: Binding(get: {
+                        layout.edgeColors[index].map { Color(photoRGB: $0) } ?? GalleryEdgeOverlay.edgeColor(key)
+                    }, set: { color in
+                        if let rgb = color.photoRGB { layout.edgeColors[index] = rgb }
+                    }), supportsOpacity: false)
+                    if layout.edgeColors[index] != nil {
+                        Button("恢復" + name + "預設色") { layout.edgeColors[index] = nil }
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -123,11 +170,11 @@ struct PhotoLayoutEditor: View {
                             if let photo, let image = UIImage(data: photo) {
                                 Image(uiImage: image).resizable().scaledToFill().opacity(0.75)
                             }
-                            PhotoFaceOverlay(layout: layout, steps: steps)
+                            PhotoFaceOverlay(layout: layout, model: model, edges: edges, editEdge: chooseEdge)
                             ForEach(PhotoFaceLayout.Item.allCases) { item in
                                 let value = layout[item]
                                 if value.visible {
-                                    Text(verbatim: layout.label(item, now: .now, count: steps))
+                                    Text(verbatim: layout.label(item, now: .now, count: model.todaySteps))
                                         .font(.system(size: side * value.size, weight: .semibold)).monospacedDigit()
                                         .foregroundStyle(.clear).padding(3)
                                         .overlay { if selected == item { RoundedRectangle(cornerRadius: 4).stroke(.white, style: StrokeStyle(dash: [3])) } }
@@ -176,6 +223,11 @@ struct PhotoLayoutEditor: View {
                     LabeledContent("水平位置") { Slider(value: layer.x, in: 0...1) }
                     LabeledContent("垂直位置") { Slider(value: layer.y, in: 0...1) }
 
+                }
+                outerFields
+            }.confirmationDialog(FaceDraft.edgeNames[selectedEdge] + "外圈資訊", isPresented: $choosingEdge, titleVisibility: .visible) {
+                ForEach(FaceDraft.edgeOptions, id: \.0) { option in
+                    Button(option.1) { edges[selectedEdge] = option.0 }
                 }
             }.navigationTitle("照片錶盤編輯器").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

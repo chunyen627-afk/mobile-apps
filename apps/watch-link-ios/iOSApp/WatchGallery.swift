@@ -154,6 +154,10 @@ final class GallerySettings: ObservableObject {
             notice = "手錶尚未確認自由配置，請確認橋接與照片錶面版本後再套用。"
             return
         }
+        if requiresPhotoLayout && requiresEdges && (reply["photoLayoutVersion"] as? Int ?? 0) < 2 {
+            notice = "照片自由配置的外圈資訊需要手錶橋接 0.8.6。更新後請再套用。"
+            return
+        }
         if requiresEdges && (reply["edgeVersion"] as? Int ?? 0) < 1 {
             notice = "請先更新手錶橋接到 0.8.1，再套用外圈資訊。"
             return
@@ -216,22 +220,25 @@ struct WatchGallery: View {
     }
 }
 
-private struct FacePreview: View {
-    let face: GalleryFace
-    let draft: FaceDraft
-    @ObservedObject var model: WatchLinkModel
-    let art:UIImage?
-    var editEdge: ((Int) -> Void)? = nil
-    func field(_ key:String) -> String {
+private extension WatchLinkModel {
+    func galleryField(_ key:String) -> String {
         switch key {
         case "date": return Date().formatted(.dateTime.month().day())
-        case "steps": return "\(model.todaySteps) 步"
-        case "battery": return (model.watchStatus?.battery).flatMap { $0 >= 0 ? "\($0)%" : nil } ?? "電量 —"
-        case "weather": return model.weather.map { "\(Int($0.tempC.rounded()))°" } ?? "天氣 —"
+        case "steps": return "\(todaySteps) 步"
+        case "battery": return (watchStatus?.battery).flatMap { $0 >= 0 ? "\($0)%" : nil } ?? "電量 —"
+        case "weather": return weather.map { "\(Int($0.tempC.rounded()))°" } ?? "天氣 —"
         default: return ""
         }
     }
-    private func edgeColor(_ key: String) -> Color {
+}
+
+struct GalleryEdgeOverlay: View {
+    @ObservedObject var model: WatchLinkModel
+    let fields: [String]
+    let side: CGFloat
+    var colors: [Int?] = []
+    var editEdge: ((Int) -> Void)? = nil
+    static func edgeColor(_ key: String) -> Color {
         switch key { case "battery": return .green; case "steps": return .cyan; case "heart": return .pink; case "weather": return .yellow; default: return .white }
     }
     private func edgeProgress(_ key:String) -> Double {
@@ -246,17 +253,18 @@ private struct FacePreview: View {
             return "♥ " + String(value)
         }
         if key == "date" { return Date().formatted(.dateTime.month(.twoDigits).day(.twoDigits)) }
-        return field(key)
+        return model.galleryField(key)
     }
-    @ViewBuilder private func edgeLayer(side:CGFloat) -> some View {
+    var body: some View {
         ForEach(0..<4, id: \.self) { index in
-            let key = draft.edgeFields[index]
+            let key = fields[index]
             let angle = [225.0, 315.0, 135.0, 45.0][index]
             let rad = angle * .pi / 180
             let x = side * (0.5 + 0.399 * cos(rad))
             let y = side * (0.5 + 0.399 * sin(rad))
             if key != "none" {
-                let tint = edgeColor(key)
+                let custom = colors.indices.contains(index) ? colors[index].map { Color(photoRGB: $0) } : nil
+                let tint = custom ?? Self.edgeColor(key)
                 let progress = edgeProgress(key)
                 Path { path in path.addArc(center: CGPoint(x: side / 2, y: side / 2), radius: side * 0.46, startAngle: .degrees(angle-27), endAngle: .degrees(angle+27), clockwise: false) }
                     .stroke(.black.opacity(0.8), style: StrokeStyle(lineWidth: side * 0.043, lineCap: .round))
@@ -264,7 +272,7 @@ private struct FacePreview: View {
                     Path { path in path.addArc(center: CGPoint(x: side / 2, y: side / 2), radius: side * 0.46, startAngle: .degrees(angle-27), endAngle: .degrees(angle-27+54*progress), clockwise: false) }
                         .stroke(tint, style: StrokeStyle(lineWidth: side * 0.012, lineCap: .round))
                 }
-                Text(edgeText(key)).font(.system(size: side * 0.043, weight: .semibold)).padding(.horizontal, 3)
+                Text(edgeText(key)).font(.system(size: side * 0.043, weight: .semibold)).foregroundStyle(custom ?? .white).padding(.horizontal, 3)
                     .background(.black.opacity(0.8), in: Capsule()).position(x:x,y:y)
             }
             if let editEdge {
@@ -274,10 +282,19 @@ private struct FacePreview: View {
                     } else { Color.clear }
                 }.frame(width:44,height:44).contentShape(Rectangle()).buttonStyle(.plain)
                     .accessibilityLabel(FaceDraft.edgeNames[index] + "外圈")
+                    .accessibilityValue(FaceDraft.edgeOptions.first { $0.0 == key }?.1 ?? "不顯示")
                     .position(x:x,y:y)
             }
         }
     }
+}
+
+private struct FacePreview: View {
+    let face: GalleryFace
+    let draft: FaceDraft
+    @ObservedObject var model: WatchLinkModel
+    let art:UIImage?
+    var editEdge: ((Int) -> Void)? = nil
     var body: some View {
         GeometryReader { g in
             let side = min(g.size.width,g.size.height)
@@ -288,7 +305,7 @@ private struct FacePreview: View {
                     Color.black.opacity(0.25)
                 }
                 if face.id == "photo", let layout = draft.activePhotoLayout {
-                    PhotoFaceOverlay(layout: layout, steps: model.todaySteps)
+                    PhotoFaceOverlay(layout: layout, model: model, edges: draft.edgeFields, editEdge: editEdge)
                 } else {
                 Canvas { c,size in
                     let s=min(size.width,size.height), center=CGPoint(x:s/2,y:s/2)
@@ -308,9 +325,9 @@ private struct FacePreview: View {
                 }
                 if let art, face.mechanical {Image(uiImage:art).resizable().scaledToFit()}
                 if !face.mechanical { Text("10:08").font(.system(size:side*0.22,weight:.semibold,design:.rounded)).monospacedDigit() }
-                edgeLayer(side:side)
+                GalleryEdgeOverlay(model: model, fields: draft.edgeFields, side: side, editEdge: editEdge)
                 ForEach([0,1],id:\.self) { n in
-                    let value=field(n == 0 ? draft.top:draft.bottom)
+                    let value=model.galleryField(n == 0 ? draft.top:draft.bottom)
                     if !value.isEmpty { Text(value).font(.system(size:side*0.06,weight:.semibold)).padding(.horizontal,side*0.025)
                         .background(.black.opacity(0.65),in:Capsule()).position(x:side/2,y:side*(n == 0 ? 0.27:0.81)) }
                 }
@@ -329,6 +346,7 @@ private struct FaceEditor: View {
     @State private var editingEdge = 0
     @State private var choosingEdge = false
     @State private var workingLayout = PhotoFaceLayout()
+    @State private var workingEdges = [String]()
     @State private var editingPhotoLayout = false
     @State private var loadingPhoto=false
     @State private var presetName = ""
@@ -349,6 +367,7 @@ private struct FaceEditor: View {
                     if loadingPhoto { ProgressView() }
                     Button("編輯照片錶盤") {
                         workingLayout = draft.photoLayout ?? PhotoFaceLayout()
+                        workingEdges = draft.edgeFields
                         editingPhotoLayout = true
                     }.accessibilityIdentifier("photo-layout-editor")
                     if draft.activePhotoLayout != nil {
@@ -358,9 +377,10 @@ private struct FaceEditor: View {
                 } footer: { Text("照片會置中裁成圓形，透過藍牙傳到手錶。") }
             }
             if face.id != "photo" || draft.activePhotoLayout == nil {
-            Section("顯示資訊") {
-                fieldPicker("上方欄位",selection:$draft.top)
-                fieldPicker("下方欄位",selection:$draft.bottom)
+                Section("顯示資訊") {
+                    fieldPicker("上方欄位",selection:$draft.top)
+                    fieldPicker("下方欄位",selection:$draft.bottom)
+                }
             }
             Section("外圈資訊") {
                 ForEach(0..<4,id:\.self) { index in
@@ -373,7 +393,6 @@ private struct FaceEditor: View {
                         }
                     }
                 }
-            }
             }
             Section("我的錶盤") {
                 TextField("組合名稱",text:$presetName)
@@ -402,10 +421,13 @@ private struct FaceEditor: View {
             }
         }.navigationTitle(face.title)
         .sheet(isPresented: $editingPhotoLayout, onDismiss: {
-            draft.photoLayout = workingLayout
-            draft.usePhotoLayout = true
+            var edited = draft
+            edited.photoLayout = workingLayout
+            edited.edgeFields = workingEdges
+            edited.usePhotoLayout = true
+            draft = edited
         }) {
-            PhotoLayoutEditor(layout: $workingLayout, photo: draft.photo, steps: model.todaySteps)
+            PhotoLayoutEditor(layout: $workingLayout, edges: $workingEdges, photo: draft.photo, model: model)
         }
         .confirmationDialog(FaceDraft.edgeNames[editingEdge] + "外圈資訊",isPresented:$choosingEdge,titleVisibility:.visible) {
             ForEach(FaceDraft.edgeOptions,id:\.0) { item in

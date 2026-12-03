@@ -140,6 +140,11 @@ final class ToolboxUITests: XCTestCase {
         for _ in 0..<3 where !edit.isHittable { app.swipeUp() }
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
         edit.tap()
+        let corner = app.buttons["左上外圈"].firstMatch
+        XCTAssertTrue(corner.waitForExistence(timeout: 10))
+        corner.tap()
+        app.buttons["手錶電量"].firstMatch.tap()
+        XCTAssertTrue(poll(timeout: 8) { corner.value as? String == "手錶電量" })
         let visible = app.buttons["photo-seconds-visible"]
         let hidden = app.buttons["photo-seconds-hidden"]
         for _ in 0..<4 where !visible.isHittable && !hidden.isHittable { app.swipeUp() }
@@ -155,6 +160,8 @@ final class ToolboxUITests: XCTestCase {
         standard.tap()
         XCTAssertTrue(poll(timeout: 8) { !standard.exists })
         edit.tap()
+        XCTAssertTrue(corner.waitForExistence(timeout: 10))
+        XCTAssertEqual(corner.value as? String, "手錶電量")
         for _ in 0..<4 where !after.isHittable { app.swipeUp() }
         XCTAssertTrue(after.isHittable, "Seconds changed after restoring the saved layout")
     }
