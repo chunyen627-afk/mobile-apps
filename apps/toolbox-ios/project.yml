@@ -37,7 +37,7 @@ settings:
     # 0.6.3: clipboard rows open a picture or a web address; only the copy button copies.
     # 0.6.4: the PC's webcam, live only while its page is open (helper 0.5.41). 0.6.5: data saver by default, 清晰 switch.
     MARKETING_VERSION: "0.8.0"
-    CURRENT_PROJECT_VERSION: "44"
+    CURRENT_PROJECT_VERSION: "45"
 targets:
   # Named Lightbox, as the album app it replaces: the same bundle identifier, executable and
   # Swift module, so the album's unit tests (`@testable import Lightbox`) run here unchanged.
@@ -59,6 +59,8 @@ targets:
         excludes: [WatchLinkApp.swift, Info.plist, zh-Hant.lproj]
       - path: ../thermo-ios/iOSApp
     dependencies:
+      - framework: build/WatchUpdate.xcframework
+        embed: false
       - target: MinerStatusCore
       - target: DeskRemoteCore
       - target: ThermoCore
@@ -87,6 +89,8 @@ targets:
       - sdk: libiconv.tbd
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TOOLBOX_WATCH_UPDATE"
+        SWIFT_OBJC_BRIDGING_HEADER: watch-update/WatchUpdate.h
         CODE_SIGN_ENTITLEMENTS: ../watch-link-ios/WatchLink.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: org.personal.lightbox.album
         TARGETED_DEVICE_FAMILY: "1,2"

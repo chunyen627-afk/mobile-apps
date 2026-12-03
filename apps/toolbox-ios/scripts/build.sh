@@ -12,8 +12,8 @@ EXPECTED_DESK_TESTS="${EXPECTED_DESK_TESTS:-49}"
 EXPECTED_THERMO_TESTS="${EXPECTED_THERMO_TESTS:-32}"
 EXPECTED_THERMO_GATEWAY_TESTS="${EXPECTED_THERMO_GATEWAY_TESTS:-38}"
 # Plus the 5 iPad layout shots on an iPad (SIM_MATCH).
-if [[ -n "${SIM_MATCH:-}" ]]; then EXPECTED_TOOLBOX_UI_TESTS="${EXPECTED_TOOLBOX_UI_TESTS:-16}"; fi
-EXPECTED_TOOLBOX_UI_TESTS="${EXPECTED_TOOLBOX_UI_TESTS:-11}"
+if [[ -n "${SIM_MATCH:-}" ]]; then EXPECTED_TOOLBOX_UI_TESTS="${EXPECTED_TOOLBOX_UI_TESTS:-17}"; fi
+EXPECTED_TOOLBOX_UI_TESTS="${EXPECTED_TOOLBOX_UI_TESTS:-12}"
 EXPECTED_ALBUM_UI_TESTS="${EXPECTED_ALBUM_UI_TESTS:-6}"
 EXPECTED_DESK_UI_TESTS="${EXPECTED_DESK_UI_TESTS:-43}"
 # Includes 3 Windows-only tests, skipped (and counted) on macOS.
@@ -113,6 +113,10 @@ CURRENT_LOG=build/album-assets.log
 { python3 ../album-ios/scripts/make_icon.py && bash ../album-ios/scripts/fetch_vlc.sh; } 2>&1 | tee "$CURRENT_LOG"
 
 # 2. Generate the Xcode project from project.yml.
+PHASE=watch-update
+CURRENT_LOG=build/watch-update.log
+bash scripts/build-watch-update.sh 2>&1 | tee "$CURRENT_LOG"
+
 PHASE=xcodegen
 CURRENT_LOG=build/xcodegen.log
 xcodegen generate 2>&1 | tee "$CURRENT_LOG"

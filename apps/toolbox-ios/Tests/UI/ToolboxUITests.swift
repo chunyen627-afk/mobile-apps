@@ -166,6 +166,22 @@ final class ToolboxUITests: XCTestCase {
         XCTAssertTrue(after.isHittable, "Seconds changed after restoring the saved layout")
     }
 
+    func testWatchUpdaterRequiresPairingAndSignedFiles() {
+        app.launchArguments.append("-uiTestDemo")
+        app.launch()
+        tab("手錶連結").tap()
+        let tools = app.buttons["手錶工具"].firstMatch
+        for _ in 0..<4 where !tools.isHittable { app.swipeUp() }
+        tools.tap()
+        let update = app.buttons["更新手錶"].firstMatch
+        XCTAssertTrue(update.waitForExistence(timeout: 5))
+        update.tap()
+        XCTAssertTrue(app.navigationBars["更新手錶"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["配對這支手錶"].isEnabled)
+        XCTAssertFalse(app.buttons["讀取手錶版本"].isEnabled)
+        XCTAssertTrue(app.buttons["從「檔案」匯入已簽署 APK"].exists)
+    }
+
     func testWatchHubSettingsAndPower() throws {
         app.launchArguments.append("-uiTestDemo")
         app.launch()

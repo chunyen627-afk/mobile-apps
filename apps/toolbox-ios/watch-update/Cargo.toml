@@ -1,0 +1,18 @@
+[package]
+name = "watch_update"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+droidmux-pairing = { git = "https://github.com/poapoauu/DroidMux", rev = "9adeb6258166e9b88808bc6e67845c73763f070c" }
+droidmux-client = { git = "https://github.com/poapoauu/DroidMux", rev = "9adeb6258166e9b88808bc6e67845c73763f070c" }
+droidmux-package = { git = "https://github.com/poapoauu/DroidMux", rev = "9adeb6258166e9b88808bc6e67845c73763f070c" }
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+sha2 = "0.10"
+serde_json = "1"
+zip = { version = "4.6", default-features = false, features = ["deflate"] }

@@ -17,7 +17,7 @@
 <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).deskremote</string>
 <key>CFBundleURLSchemes</key><array><string>deskremote</string></array>
 </dict></array>
-<key>NSLocalNetworkUsageDescription</key><string>相簿連接您指定的電腦或 NAS 播放照片與影片；礦機狀態讀取您指定的狀態網址，只有輸入控制密碼並確認後才會送出開始、停止或開機指令；桌面遙控連到您在私人網路裡設定的電腦，讀取 Claude 與 Codex 桌面版的對話。</string>
+<key>NSLocalNetworkUsageDescription</key><string>更新手錶時，透過 Wi-Fi 連接您配對的 Watch7。相簿連接您指定的電腦或 NAS 播放照片與影片；礦機狀態讀取您指定的狀態網址，只有輸入控制密碼並確認後才會送出開始、停止或開機指令；桌面遙控連到您在私人網路裡設定的電腦，讀取 Claude 與 Codex 桌面版的對話。</string>
 <key>NSCameraUsageDescription</key><string>工具箱使用相機提供手錶取景拍照與桌面遙控拍照。</string>
 <key>NSMicrophoneUsageDescription</key><string>桌面遙控：按麥克風後把你說的話轉成文字，放進要傳給電腦的訊息。</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>桌面遙控：把你說的話轉成文字（繁體中文），放進要傳給電腦的訊息。手錶連結：把你對手錶說的目的地轉成文字，用來開始導航。</string>

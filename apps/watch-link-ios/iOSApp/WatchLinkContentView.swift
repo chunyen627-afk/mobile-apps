@@ -50,6 +50,9 @@ struct WatchLinkContentView: View {
                             ScrollView { VStack(spacing:16) {
                                 NavigationLink { powerPage } label: { hubRow("電量與續航","battery.75",.green) }
                                 NavigationLink { quickEditor } label: { hubRow("編輯首頁捷徑","slider.horizontal.3",.blue) }
+                                #if TOOLBOX_WATCH_UPDATE
+                                NavigationLink { WatchUpdateView() } label: { hubRow("更新手錶", "arrow.down.circle", .teal) }
+                                #endif
                                 actionTiles
                                 Button("設定手錶相機通知") { Task { await WatchCamera.shared.setupNotifications() } }
                                 if !camera.setupText.isEmpty { Text(camera.setupText).font(.footnote) }
