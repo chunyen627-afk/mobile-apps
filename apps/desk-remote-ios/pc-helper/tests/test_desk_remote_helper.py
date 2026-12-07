@@ -3612,6 +3612,30 @@ class CameraFeedTests(unittest.TestCase):
         self.assertEqual((data, why), (None, '鏡頭還沒給出畫面'))
         self.assertLess(time.monotonic() - started, 2)
 
+    def test_a_slow_open_is_waited_for_and_stays_open_for_the_retry(self):
+        """0.5.108 (12/07 the office webcam took 3 s to open, the phone waited 3 s, retried 3 s later
+        after the camera had closed for being idle, and never saw a picture): the phone's first request
+        waits for the camera to open, and the idle time counts from the open, not from the request."""
+        devices = []
+
+        def slow_open():
+            time.sleep(0.5)
+            devices.append(CountingCamera())
+            return devices[-1]
+        feed = h.CameraFeed(slow_open, idle=0.3)
+        data, why = feed.frame_bytes()                # the phone's request: no wait given
+        self.assertIsNone(why, 'the first request gave up while the camera was opening')
+        self.assertEqual(frame_number(data), 1)
+        deadline = time.monotonic() + 2
+        while feed.on() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        feed = h.CameraFeed(slow_open, idle=0.3)
+        self.assertEqual(feed.frame_bytes(wait=0.1), (None, '鏡頭還沒給出畫面'))
+        time.sleep(0.45)                              # past `idle` from the request, not from the open
+        data, why = feed.frame_bytes(wait=1.0)
+        self.assertIsNone(why)
+        self.assertEqual(len(devices), 2, 'the camera closed before the retry and was opened again')
+
     def test_a_hung_open_is_given_up_on_and_the_camera_opened_again(self):
         """0.5.103 (11/26 13:06 the office webcam's open never returned, blind for 11 hours): a camera
         thread with no progress for `stuck` seconds is abandoned and a new one opens the camera; the old

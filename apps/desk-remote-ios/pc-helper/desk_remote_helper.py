@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.107'
+VERSION = '0.5.108'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -6683,9 +6683,12 @@ class CameraFeed:
         with self.lock:
             return self.thread is not None and self.error is None
 
-    def frame_bytes(self, wait=3.0, profile='low'):
+    OPEN_WAIT = 10.0                     # 0.5.108: how long the phone's request waits for the first frame
+
+    def frame_bytes(self, wait=None, profile='low'):
         """(JPEG bytes, None) of the next frame, opening the camera first when it is off, or
-        (None, why) when the camera cannot be read within `wait` seconds. Each call waits for a
+        (None, why) when the camera cannot be read within `wait` seconds (by default 3, or
+        OPEN_WAIT while the camera is still opening). Each call waits for a
         frame newer than the one handed out before, so the phone asking again and again gets the
         camera's own pace (about 10–30 a second) and never the same picture twice."""
         with self.lock:
@@ -6708,6 +6711,12 @@ class CameraFeed:
                 self.progress_at = now
                 self.thread = threading.Thread(target=self._run, args=(self.generation,), name='camera', daemon=True)
                 self.thread.start()
+            # 0.5.108: opening the office webcam takes 2–3 s (12/07 often 3), so a 3 s wait timed out
+            # just as the first frame came; the phone retried 3 s later, after the camera had already
+            # closed for being idle, and so on forever (「鏡頭還沒給出畫面」). Before the first frame,
+            # wait (unless the caller set its own wait) as long as it takes the camera to open.
+            if wait is None:
+                wait = self.OPEN_WAIT if self.frames == 0 else 3.0
             deadline = time.monotonic() + wait
             while (self.frame is None or self.frames <= self.served) and self.error is None:
                 left = deadline - time.monotonic()
@@ -6745,6 +6754,9 @@ class CameraFeed:
                     return
                 self.opened += 1
                 self.progress_at = time.monotonic()
+                # 0.5.108: count the idle time from when the camera opened, not from the request that
+                # opened it, so a request that gave up while it opened still finds it on when retried.
+                self.last_request = max(self.last_request, self.progress_at)
             logging.info('camera opened for the phone')
             while True:
                 with self.lock:
