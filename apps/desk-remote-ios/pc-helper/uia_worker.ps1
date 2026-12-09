@@ -25,6 +25,7 @@ public static class DeskWin {
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool altTab);
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
   public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
@@ -276,6 +277,30 @@ function Wake-Screen {
   for ($i = 0; $i -lt 15 -and [DeskWin]::GetForegroundWindow() -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 200 }
   $script:FrontHow = 'screen saver ended'
   return $true
+}
+
+# Windows turns the display off after the power plan's idle time, and Chromium then stops drawing
+# its windows: Codex's model menu stayed shut after Expand (home PC 12/9, idle over an hour, the
+# window in front), and the same Expand opened it once the display was back. A mouse move of zero
+# turns the display on as a nudge of the mouse would; ES_DISPLAY_REQUIRED resets its idle timer.
+function Wake-Display {
+  $null = [DeskWin]::SetThreadExecutionState([uint32]2)  # ES_DISPLAY_REQUIRED
+  [DeskWin]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero)  # MOUSEEVENTF_MOVE by 0
+  Start-Sleep -Milliseconds 1500
+}
+
+# Expands $p (a menu button's ExpandCollapse) and waits for $name; when it does not come, wakes
+# the display (above) and waits again: the open asked for may finish then, else it is asked once
+# more. $null when the menu never showed it.
+function Open-PatternMenu($w, $p, $type, $name, $tries) {
+  $p.Expand()
+  $hit = Wait-Named $w $type $name $tries
+  if ($hit) { return $hit }
+  Wake-Display
+  $hit = Wait-Named $w $type $name 8
+  if ($hit) { return $hit }
+  try { if (("" + $p.Current.ExpandCollapseState) -ne 'Expanded') { $p.Expand() } } catch { }
+  return Wait-Named $w $type $name $tries
 }
 
 # Every way Windows lets a background program take the foreground, in order; returns the one that
@@ -601,9 +626,16 @@ function Probe-ModelMenu($w, $s, $app, $button) {
     if ($app -eq 'codex') {
       $p = $null
       if (-not $button.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) { return @{ error = 'the model button does not expand' } }
-      $p.Expand()
-      $item = Wait-Named $w $CT::MenuItem $s.model_menu_item 20
-      if (-not $item) { return @{ error = 'the model menu did not open' } }
+      $item = Open-PatternMenu $w $p $CT::MenuItem $s.model_menu_item 20
+      if (-not $item) {
+        # Codex opens this menu only while its window is in front. A window that took the front
+        # back (a game) is not a changed app: reported as focus-moved, which the self-check counts
+        # as not tested.
+        $hwnd = [IntPtr]$w.Current.NativeWindowHandle
+        $fg = [DeskWin]::GetForegroundWindow()
+        if ($fg -ne $hwnd) { return @{ error = ('focus-moved: the model menu did not open; in front: ' + (Pid-Name (Window-Pid $fg))) } }
+        return @{ error = 'the model menu did not open' }
+      }
       if (-not (Invoke-Element $item)) { return @{ error = 'the model item could not be pressed' } }
     } else {
       Click-Element $w $button 'the model button'
@@ -1094,8 +1126,7 @@ function Set-CodexModel($w, $page, $s, $label) {
   # pick had worked but was reported as failed. So: up front, then close the menu and look.
   try {
     Bring-Front $w
-    $p.Expand()
-    $item = Wait-Named $w $CT::MenuItem $s.model_menu_item 20
+    $item = Open-PatternMenu $w $p $CT::MenuItem $s.model_menu_item 20
     if (-not $item) { Fail 'model-failed' 'the model menu did not open' }
     if (-not (Invoke-Element $item)) { Fail 'not-invokable' 'the model item could not be pressed' }
     $radio = Wait-Named $w $CT::RadioButton $label 20
@@ -1136,8 +1167,7 @@ function Set-CodexEffort($w, $page, $s, $label) {
   [DeskWin]::GetCursorPos([ref]$cursor) | Out-Null
   try {
     Bring-Front $w
-    $p.Expand()
-    $menu = Wait-Named $w $CT::Menu $s.effort_menu 12
+    $menu = Open-PatternMenu $w $p $CT::Menu $s.effort_menu 12
     if (-not $menu) { Fail 'model-failed' 'the model menu did not open' }
     # The slider item is in the control view; its tick rail only in the raw view (11/8).
     $item = $null
