@@ -19,6 +19,7 @@ struct DeskChatView: View {
     @State private var expanded: Set<String> = []
     @State private var fullTexts: [String: String] = [:]
     @State private var draft = ""
+    @State private var hermesEffort: String?
     @State private var pending: [DeskPending] = []
     @State private var confirm: DeskConfirm?
     @State private var promptBusy: String?
@@ -161,8 +162,37 @@ struct DeskChatView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 if app == .hermes {
-                    Label("Hermes・本機 35B", systemImage: "desktopcomputer")
-                        .font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
+                    HStack {
+                        Label("Hermes・本機 35B", systemImage: "desktopcomputer")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let levels = pcState?.efforts(.hermes), !levels.isEmpty {
+                            Spacer()
+                            Menu {
+                                ForEach(levels, id: \.self) { level in
+                                    Button {
+                                        hermesEffort = level
+                                    } label: {
+                                        if level == (hermesEffort ?? log.meta?.effort) {
+                                            Label(level, systemImage: "checkmark")
+                                        } else {
+                                            Text(level)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("推理強度・\(hermesEffort ?? log.meta?.effort ?? "預設")")
+                                    Image(systemName: "chevron.down")
+                                }
+                                .font(.subheadline)
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityHint("選擇後從下一則訊息起套用")
+                            .accessibilityIdentifier("hermes-chat-effort")
+                        }
+                    }
+                    .padding(.horizontal)
                 } else if let line = DeskText.metaLine(log.meta) {
                     DeskMetaBar(line: (pcState?.fastOn(app) == true ? "⚡ " : "") + line) { showingMeta = true }
                 }
@@ -202,7 +232,7 @@ struct DeskChatView: View {
                 .onPreferenceChange(DeskCardsHeightKey.self) { cardsHeight = $0 }
                 .frame(height: min(cardsHeight, 240))
                 .scrollDisabled(cardsHeight <= 240)
-                DeskInputBar(text: $draft, photos: $photos, limit: app == .hermes ? 0 : (pcState?.photoLimit ?? 1),
+                DeskInputBar(text: $draft, photos: $photos, limit: app == .hermes ? (pcState?.hermesPhotoLimit ?? 0) : (pcState?.photoLimit ?? 1),
                              focused: $inputFocused, suggestion: log.meta?.suggestion) { submitDraft() }
             }
         }
@@ -439,7 +469,7 @@ struct DeskChatView: View {
     /// Sends typed text (with the picked photos) or a quick reply's message the same way.
     private func submit(_ text: String, photos: [Data] = []) {
         stopState = nil
-        let item = DeskPending(text: text, mark: log.events.last?.seq ?? 0, photos: photos)
+        let item = DeskPending(text: text, mark: log.events.last?.seq ?? 0, photos: photos, effort: hermesEffort)
         pending.append(item)
         Task { await send(item, force: false) }
     }
@@ -466,7 +496,7 @@ struct DeskChatView: View {
         setPending(item.id) { $0.status = "送出中…"; $0.failed = false }
         do {
             let start = try await client.send(app, session: session.id, text: item.text,
-                                              clientMsgId: item.id.uuidString, images: item.photos, force: force)
+                                              clientMsgId: item.id.uuidString, images: item.photos, effort: item.effort, force: force)
             setPending(item.id) { $0.status = start.message }
             let end = try await client.follow(start) { status in setPending(item.id) { $0.status = status.message } }
             setPending(item.id) {
@@ -732,6 +762,7 @@ struct DeskPending: Identifiable, Equatable {
     /// The newest event seq when it was sent; the transcript must show it after this.
     let mark: Int?
     var photos: [Data] = []
+    var effort: String?
     var status = "排隊中"
     var failed = false
 }

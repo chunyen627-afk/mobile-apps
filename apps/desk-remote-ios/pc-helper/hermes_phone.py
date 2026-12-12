@@ -1,5 +1,6 @@
 """Optional Hermes Gateway bridge for paired phones. No extra network listener."""
 import asyncio
+import base64
 from contextlib import closing
 import datetime as dt
 import hashlib
@@ -14,6 +15,29 @@ import sys
 import threading
 import time
 import uuid
+
+
+EFFORTS = {'關閉':'none', '低':'low', '中':'medium', '高':'high', '最高':'max'}
+
+
+def photos_from(data):
+    if 'image' in data and 'images' in data:
+        raise ValueError()
+    if 'image' not in data and 'images' not in data:
+        return []
+    values = [data['image']] if 'image' in data else data['images']
+    if not isinstance(values,list) or not 1 <= len(values) <= 4:
+        raise ValueError()
+    photos = []
+    for encoded in values:
+        if not isinstance(encoded,str) or len(encoded)>8*1024*1024:
+            raise ValueError()
+        raw = base64.b64decode(encoded,validate=True)
+        if not (raw.startswith(b'\xff\xd8\xff') and raw.endswith(b'\xff\xd9')
+                or raw.startswith(b'\x89PNG\r\n\x1a\n') and raw[-8:-4]==b'IEND'):
+            raise ValueError()
+        photos.append(raw)
+    return photos
 
 
 def now():
@@ -137,6 +161,10 @@ class Bridge:
             con.executescript("""
               CREATE TABLE IF NOT EXISTS chats(
                 id TEXT PRIMARY KEY, sid TEXT UNIQUE, title TEXT, updated TEXT);
+              CREATE TABLE IF NOT EXISTS phone_effort(chat TEXT PRIMARY KEY, label TEXT);
+              CREATE TABLE IF NOT EXISTS phone_images(
+                id TEXT PRIMARY KEY, chat TEXT NOT NULL, seq INTEGER NOT NULL, image BLOB NOT NULL);
+              CREATE INDEX IF NOT EXISTS phone_images_seq ON phone_images(chat,seq);
               CREATE TABLE IF NOT EXISTS jobs(
                 id TEXT PRIMARY KEY, fingerprint TEXT, kind TEXT, chat TEXT,
                 state TEXT, message TEXT, admitted INTEGER DEFAULT 0);
@@ -224,7 +252,8 @@ class Bridge:
     def decorate(self, state):
         state['console'] = self.summary()
         state['apps']['hermes'] = {'available': True, 'running': state['console']['ready']}
-        state['capabilities'] = [*state['capabilities'], 'hermes']
+        state['capabilities'] = [*state['capabilities'], 'hermes', 'hermes-photos']
+        state['efforts'] = dict(state.get('efforts') or {}, hermes=list(EFFORTS))
         state['stop'] = [*state.get('stop', []), 'hermes']
         return state
 
@@ -280,9 +309,30 @@ class Bridge:
                 self.changed.wait(left)
             events = [dict(seq=r['seq'], ts=r['ts'], kind=r['kind'], text=r['text'],
                            tool=r['tool'], isError=bool(r['failed'])) for r in reversed(rows[:300])]
+            meta = con.execute('SELECT label FROM phone_effort WHERE chat=?',(chat,)).fetchone()
+            if events:
+                by_seq = {e['seq']:e for e in events}
+                for seq, ident in con.execute('SELECT seq,id FROM phone_images WHERE chat=? AND seq>=? AND seq<=? ORDER BY rowid',
+                                                (chat,events[0]['seq'],events[-1]['seq'])):
+                    if seq in by_seq:
+                        by_seq[seq].setdefault('images',[]).append(ident)
             return 200, dict(ok=True, epoch=version, reset=reset or len(rows)>300, earlier=len(rows)>300,
+                             meta=dict(effort=meta[0] if meta else None),
                              events=events, cursor=events[-1]['seq'] if events else after,
                              status='working' if busy else 'idle')
+
+    def picture(self, chat, ident):
+        with closing(self.connect()) as con:
+            row = con.execute('SELECT image FROM phone_images WHERE chat=? AND id=?',(chat,ident)).fetchone()
+            return row[0] if row else None
+
+    def accepted(self, con, chat, text, photos, effort):
+        self.event(con,chat,'user',text)
+        seq = con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        for photo in photos:
+            con.execute('INSERT INTO phone_images VALUES(?,?,?,?)',(uuid.uuid4().hex,chat,seq,photo))
+        if effort:
+            con.execute('INSERT OR REPLACE INTO phone_effort VALUES(?,?)',(chat,effort))
 
     def status(self, ident, con=None):
         if con is None:
@@ -329,14 +379,26 @@ class Bridge:
                     return fail(409, '任務已結束')
                 return 200, dict(id=uuid.uuid4().hex, app='hermes', kind='stop', state='done',
                                  sessionId=chat, message='已送出停止要求，請等候 Hermes 回報。')
-        if set(data)-{'text','clientMsgId','force'}:
-            return fail(400, 'Hermes 目前只接受文字和語音轉成的文字')
-        text = data.get('text')
+        if set(data)-{'text','clientMsgId','force','image','images','effort'}:
+            return fail(400, 'Hermes 不支援這項參數')
+        effort = data.get('effort')
+        if effort is not None and (not isinstance(effort,str) or effort not in EFFORTS):
+            return fail(400, '不支援的推理強度')
+        try:
+            photos = photos_from(data)
+        except ValueError:
+            return fail(400,'請選擇 1 到 4 張 JPEG 或 PNG，每張最多 6 MiB')
+        text = data.get('text','')
+        if photos and isinstance(text,str) and not text.strip():
+            text = '請用繁體中文描述照片中的內容。'
         if not isinstance(text, str) or not text.strip() or len(text)>16000 or '\0' in text:
             return fail(400, '請輸入 1 到 16000 字')
         try:
             ident = 'hermes-' + uuid.UUID(str(data.get('clientMsgId'))).hex
-            fingerprint = hashlib.sha256(json.dumps([kind,chat,text]).encode()).hexdigest()
+            key = [kind,chat,text]
+            if effort or photos:
+                key.extend([effort, [hashlib.sha256(p).hexdigest() for p in photos]])
+            fingerprint = hashlib.sha256(json.dumps(key).encode()).hexdigest()
         except ValueError:
             return fail(400, '訊息編號無效')
         with self.changed, closing(self.connect()) as con, con:
@@ -362,10 +424,10 @@ class Bridge:
                         (ident,fingerprint,kind,chat,'running','正在連線到 Hermes…'))
             con.commit()
             self.active = (ident,chat)
-            threading.Thread(target=self.run, args=(ident,chat,sid,text.strip()), daemon=True).start()
+            threading.Thread(target=self.run, args=(ident,chat,sid,text.strip(),photos,effort), daemon=True).start()
             return self.status(ident, con)
 
-    def run(self, ident, chat, sid, text):
+    def run(self, ident, chat, sid, text, photos, effort):
         reason = '無法確認執行結果，請查看電腦上的 Hermes。'
         try:
             exe = interpreter(self.home)
@@ -375,7 +437,8 @@ class Bridge:
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     encoding='utf8', env=env, cwd=self.cfg['cwd'],
                     creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
-                proc.stdin.write(json.dumps(dict(cfg=self.cfg, sid=sid, text=text, request=ident))+'\n')
+                proc.stdin.write(json.dumps(dict(cfg=self.cfg, sid=sid, text=text, request=ident,
+                                                 effort=effort, images=[base64.b64encode(p).decode('ascii') for p in photos]))+'\n')
                 proc.stdin.flush()
                 with self.changed:
                     self.process = proc
@@ -390,7 +453,7 @@ class Bridge:
                             if not sid:
                                 title = '手機 · '+' '.join(text.split())[:36]
                                 con.execute('INSERT INTO chats VALUES(?,?,?,?)',(chat,msg['sid'],title,now()))
-                            self.event(con, chat, 'user', text)
+                            self.accepted(con,chat,text,photos,msg.get('effort'))
                             con.execute("UPDATE jobs SET admitted=1,message='Hermes 已收到' WHERE id=?", (ident,))
                         elif msg['type']=='tool':
                             self.event(con, chat, msg['kind'], msg['text'], msg['tool'], msg['failed'])
@@ -464,14 +527,49 @@ async def worker():
         if snap.get('running') or snap.get('prompts') or snap.get('pending'):
             return problem('此對話還在執行或等待確認，請先到 Hermes 桌面版查看。')
 
+        session = sid or snap.get('stored_session_id') or snap.get('session_id')
+        if not session:
+            return problem('無法核對 Hermes 對話。')
+        effort = data.get('effort')
+        if effort:
+            try:
+                await client.rpc('session.mutate',session_id=session,request_id=uuid.uuid4().hex,
+                                 expected_revision=snap['revision'],expected_generation=snap['execution_generation'],
+                                 operation='reasoning',payload={'effort':EFFORTS[effort]})
+                snap = await client.rpc('session.resume',session_id=session)
+                info = snap.get('info') or {}
+                if (info.get('provider')!=cfg['provider'] or info.get('model')!=cfg['model']
+                        or snap.get('stored_session_id')!=session
+                        or info.get('reasoning_effort')!=EFFORTS[effort]):
+                    return problem('無法核對這個對話的推理強度，未送出。')
+            except Exception:
+                return problem('Hermes 未能切換推理強度，請重新整理再試。')
+        effort = next((k for k,v in EFFORTS.items() if v==info.get('reasoning_effort')),None)
+        attachments = []
+        try:
+            for encoded in data.get('images',[]):
+                staged = await client.rpc('image.attach_bytes',session_id=session,content_base64=encoded)
+                attachments.append({'path':staged['path'],'mime':staged['mime']})
+        except Exception:
+            return problem('Hermes 無法接收照片，請縮小照片後再試。')
+
+        class PhoneClient:
+            def __getattr__(self, name):
+                return getattr(client,name)
+
+            async def rpc(self, method, **kw):
+                if method=='prompt.submit' and attachments and kw.get('session_id')==session:
+                    kw['attachments'] = attachments
+                return await client.rpc(method,**kw)
+
         class MobileView(GatewayChatView):
             async def submit(self, text):
                 receipt = await super().submit(text)
                 if (receipt or {}).get('admission_id'):
-                    emit('accepted',sid=self.session_id)
+                    emit('accepted',sid=self.session_id,effort=effort)
                 return receipt
 
-        view = MobileView(client,snap,quiet=True,emitter=Output(),resumed=bool(sid))
+        view = MobileView(PhoneClient(),snap,quiet=True,emitter=Output(),resumed=bool(sid))
         view.unattended = False
         loop = asyncio.get_running_loop()
         stop = asyncio.Event()
@@ -510,13 +608,13 @@ class DemoBridge(Bridge):
     def launch(self, running, start):
         return 200, dict(id='demo', app='hermes', kind='launch', state='done', message='Hermes 示範桌面已開啟')
 
-    def run(self, ident, chat, sid, text):
+    def run(self, ident, chat, sid, text, photos, effort):
         with self.changed, closing(self.connect()) as con, con:
             if not sid:
                 con.execute('INSERT INTO chats VALUES(?,?,?,?)',(chat,chat,text[:36],now()))
-            self.event(con,chat,'user',text)
+            self.accepted(con,chat,text,photos,effort)
             con.execute("UPDATE jobs SET admitted=1 WHERE id=?", (ident,))
-            self.finish(con,ident,'Hermes demo: '+text,False)
+            self.finish(con,ident,f'Hermes demo: {text} / {effort} / {len(photos)}',False)
             self.active = None
             self.changed.notify_all()
 

@@ -39,7 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.102'
+VERSION = '0.5.103'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -7377,7 +7377,7 @@ def handler_for(hub, gate, networks, runner=None):
                 return self.send_json(405, error('read-only', '這一版只能讀取'))
             # A message and a new conversation may both carry photos (0.5.60 gave the new one photos but
             # kept it at 64 KB: one photo came back 「內容太大」, live 11/15).
-            photos = parts[-1:] == ['messages'] or (len(parts) == 2 and parts[0] in APPS and parts[1] == 'sessions')
+            photos = parts[-1:] == ['messages'] or (len(parts) == 2 and parts[0] in (*APPS,'hermes') and parts[1] == 'sessions')
             body = self.read_body(PHOTO_BODY if photos else MAX_BODY)
             if body is None:
                 return None
@@ -7421,6 +7421,11 @@ def handler_for(hub, gate, networks, runner=None):
             if (bridge and len(parts)==4 and parts[:2]==['hermes', 'sessions'] and parts[3]=='events'):
                 return self.send_json(*bridge.page(parts[2], number('after', 0),
                                                   query.get('epoch', [''])[0], number('wait', 0)))
+            if bridge and len(parts)==5 and parts[:2]==['hermes','sessions'] and parts[3]=='images':
+                picture = bridge.picture(parts[2],parts[4])
+                if picture is None:
+                    return self.send_json(404,error('not-found','找不到這張照片'))
+                return self.send_bytes(picture,'image/png' if picture.startswith(b'\x89PNG') else 'image/jpeg')
             if bridge and len(parts)==2 and parts[0]=='actions' and parts[1].startswith('hermes-'):
                 return self.send_json(*bridge.status(parts[1]))
             if parts == ['selfcheck']:

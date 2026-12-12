@@ -208,10 +208,10 @@ public struct HelperClient: Sendable {
     /// retry safe: the helper sends one message per id.
     /// Photos go first, in order: one as `image` (every helper takes it), several as `images`.
     public func send(_ app: DeskApp, session id: String, text: String, clientMsgId: String, images: [Data] = [],
-                     force: Bool = false) async throws -> ActionStatus {
+                     effort: String? = nil, force: Bool = false) async throws -> ActionStatus {
         let encoded = images.map { $0.base64EncodedString() }
         return try await post(["v1", app.rawValue, "sessions", id, "messages"],
-                              ActionRequest(text: text, clientMsgId: clientMsgId, image: encoded.count == 1 ? encoded[0] : nil,
+                              ActionRequest(text: text, clientMsgId: clientMsgId, effort: effort, image: encoded.count == 1 ? encoded[0] : nil,
                                             images: encoded.count > 1 ? encoded : nil, force: force ? true : nil),
                               timeout: images.isEmpty ? 20 : 30 + 15 * TimeInterval(images.count))
     }

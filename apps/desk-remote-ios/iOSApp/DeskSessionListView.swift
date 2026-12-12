@@ -278,12 +278,16 @@ struct DeskNewSessionView: View {
                 Section {
                     // The conversation page's photo, camera and microphone buttons (asked 11/14:
                     // 「手機開新對話也要加上傳照片和語音那些功能」); sent with the toolbar button.
-                    DeskInputBar(text: $text, photos: $photos, limit: app == .hermes ? 0 : (pcState?.newSessionPhotoLimit ?? 0),
+                    DeskInputBar(text: $text, photos: $photos, limit: app == .hermes ? (pcState?.hermesPhotoLimit ?? 0) : (pcState?.newSessionPhotoLimit ?? 0),
                                  focused: $focused, inputID: "new-session-text", placeholder: "第一則訊息",
                                  sendButton: false) {}
                 } footer: {
                     if app == .hermes {
-                        Text("交給這台電腦的 35B 執行。可用文字或語音輸入，離開此頁後任務仍會繼續。需要授權時請在電腦上處理。")
+                        if let pcState, pcState.hermesPhotoLimit > 0 {
+                            Text("可拍照或從相簿選取最多 4 張照片。照片會傳到這台電腦並保留在對話中。只傳照片時，35B 會自動描述內容。")
+                        } else {
+                            Text("交給這台電腦的 35B 執行。拍照及選圖需新版電腦小幫手。")
+                        }
                     } else {
                         Text("電腦上的 \(app.displayName) 會開一個新對話（使用桌面版目前預設的資料夾），\(photos.isEmpty ? "" : "先貼上照片、")貼上這段文字並送出。")
                     }
@@ -306,7 +310,7 @@ struct DeskNewSessionView: View {
                                 .accessibilityIdentifier("new-session-mode")
                         }
                     } footer: {
-                        Text("沒選就照桌面版目前的設定。")
+                        Text(app == .hermes ? "推理強度只套用在這個對話，未選時沿用電腦設定。" : "沒選就照桌面版目前的設定。")
                     }
                 }
                 if let status {

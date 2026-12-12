@@ -1,5 +1,11 @@
 # 工具箱（toolbox-ios）
 
+## 0.8.0 build 51 · Hermes 推理與看圖
+
+在「桌面遙控 → 電腦 → Hermes・本機 35B」開新對話時可選推理強度。續聊時點頂端的「推理強度」即可選下一則訊息要使用的程度。新舊對話都能按相機或相簿圖示，可搭配文字、語音轉文字或只傳照片。每次最多 4 張。需要搭配[新版小幫手](../desk-remote-ios/README.md)。
+
+已實作。編譯、模擬器及 iPhone 實機待驗證。
+
 ## 0.8.0 build 50 · 切回日常的狀態驗證
 
 保留 build 49 的操作及單次確認。從「桌面遙控 → 電腦 → Hermes・本機 35B」可查看模式，非日常且允許切換時可按「切回日常」。修正[模擬器讀到圖示](https://github.com/chunyen627-afk/mobile-apps/actions/runs/48961567824)的問題，分開驗證切換前後的模式及模型文字。[build 50 第二次建置](https://github.com/chunyen627-afk/mobile-apps/actions/runs/48965412812/attempts/2)已編譯並通過 iPhone 模擬器 361 項測試，含切回日常與新對話。電腦小幫手測試 239 項中有 9 項跳過，其餘通過。已核對未簽署安裝檔為 0.8.0 build 50。尚未在實體 iPhone 驗證。

@@ -1403,6 +1403,9 @@ class HttpTests(FakeEnvironment):
         self.phone_bridge()
         self.assertEqual(401, self.get('/v1/hermes/sessions', token=None)[0])
         self.assertIn('hermes', self.get('/v1/state')[1]['capabilities'])
+        phone = self.get('/v1/state')[1]
+        self.assertIn('hermes-photos', phone['capabilities'])
+        self.assertEqual(['關閉','低','中','高','最高'], phone['efforts']['hermes'])
         self.assertEqual([], self.get('/v1/hermes/sessions')[1]['sessions'])
         self.assertEqual(404, self.get('/v1/hermes/sessions/other/events')[0])
 
@@ -1432,6 +1435,8 @@ class HttpTests(FakeEnvironment):
                 self.assertEqual(409, bridge.post(['sessions'], dict(payload, text='different'))[0])
                 self.assertEqual(409, bridge.post(['sessions','other','stop'], {})[0])
                 self.assertEqual(400, bridge.post(['sessions'], dict(payload, image='abc'))[0])
+                self.assertEqual(400, bridge.post(['sessions'], dict(payload, effort='other'))[0])
+                self.assertEqual(409, bridge.post(['sessions'], dict(payload, effort='最高'))[0])
             run.assert_called_once()
         with mock.patch.object(self.runner, 'gate', return_value=(423, h.error('locked','locked'))):
             self.assertEqual(423, self.get('/v1/hermes/launch', method='POST', body={})[0])
@@ -1467,6 +1472,35 @@ class HttpTests(FakeEnvironment):
             bridge.pending_load=None
             self.assertEqual(409,bridge.post(['daily'],action)[0])
             self.assertFalse(request.exists())
+
+    def test_hermes_photos_and_effort(self):
+        import base64, hermes_phone
+        bridge = self.phone_bridge()
+        raw = b'\xff\xd8\xff'+b'X'*69000+b'\xff\xd9'
+        photo = base64.b64encode(raw).decode('ascii')
+        for bad in ({'image':photo,'images':[photo]}, {'images':[photo]*5}, {'images':[]}, {'image':'YWJj'}):
+            self.assertEqual(400,bridge.post(['sessions'],dict(bad,clientMsgId=X))[0])
+        body = dict(clientMsgId=X,effort='中',images=[photo,photo],text='')
+        with mock.patch.object(self.runner, 'gate', return_value=None):
+            with mock.patch.object(bridge,'run') as run:
+                code, result = self.get('/v1/hermes/sessions',method='POST',body=body)
+                self.assertEqual(200,code)
+                self.assertEqual(409,bridge.post(['sessions'],dict(body,images=[photo]))[0])
+            self.assertEqual([raw,raw],hermes_phone.photos_from(body))
+        con = bridge.connect()
+        try:
+            with con:
+                con.execute("INSERT INTO chats VALUES('photo','sid','demo','')")
+                bridge.accepted(con,'photo','look',[raw,raw],'中')
+            page = bridge.page('photo',0,'',0)[1]
+            self.assertEqual('中',page['meta']['effort'])
+            ids = page['events'][0]['images']
+            self.assertEqual(2,len(set(ids)))
+            self.assertEqual(raw,bridge.picture('photo',ids[0]))
+            self.assertIsNone(bridge.picture('other',ids[0]))
+            self.assertEqual(401,self.get('/v1/hermes/sessions/photo/images/'+ids[1],token=None)[0])
+        finally:
+            con.close()
 
     def test_hermes_events_survive_reconnect(self):
         bridge = self.phone_bridge()
