@@ -433,6 +433,22 @@ final class MetaAndUsageTests: XCTestCase {
         XCTAssertEqual(press as? [String: String], ["button": "允許"])
     }
 
+    func testHermesRequiresAnOptedInPCAndSupportsOfflineHistory() throws {
+        for enabled in [false, true] {
+            let flags = enabled ? "[\"read\",\"hermes\",\"stop\"]" : "[\"read\"]"
+            let state = try HelperClient.decode(HelperState.self, status: 200, data: data("""
+            {"pc":{"name":"P","helperVersion":"test"},"capabilities":\(flags),
+             "apps":{"hermes":{"available":true,"running":false}},
+             "presence":{"idleSeconds":1,"locked":false},"warnings":[],"stop":["hermes"]}
+            """))
+            XCTAssertEqual(state.desktopApps.contains(.hermes), enabled)
+            XCTAssertEqual(state.canStop(.hermes), enabled)
+            XCTAssertEqual(state.desktopApps.prefix(2).map(\.rawValue), ["claude", "codex"])
+        }
+        XCTAssertEqual(DeskApp.hermes.rawValue, "hermes")
+        XCTAssertNotNil(DeskText.working(.hermes, status: "working"))
+    }
+
     func testRecentConversationsAndWhetherTheyAreNew() throws {
         let state = try HelperClient.decode(HelperState.self, status: 200, data: data("""
         {"ok":true,"pc":{"name":"P","helperVersion":"0.5.12"},"capabilities":["read"],"apps":{},

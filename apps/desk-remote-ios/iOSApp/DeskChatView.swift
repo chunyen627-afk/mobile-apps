@@ -74,7 +74,7 @@ struct DeskChatView: View {
                         DeskPromptCard(app: app, prompt: prompt, busy: promptBusy,
                                        answer: { allow in Task { await answer(prompt, allow: allow, force: false) } })
                             .id("prompt")
-                    } else if session.status == "needs-action" && log.loaded && !sawPrompt && log.question == nil {
+                    } else if app != .hermes && session.status == "needs-action" && log.loaded && !sawPrompt && log.question == nil {
                         DeskOpenOnPC(state: openState) { Task { await openOnPC(force: false) } }
                     }
                     if let question = log.question {
@@ -160,7 +160,10 @@ struct DeskChatView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                if let line = DeskText.metaLine(log.meta) {
+                if app == .hermes {
+                    Label("Hermes・本機 35B", systemImage: "desktopcomputer")
+                        .font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
+                } else if let line = DeskText.metaLine(log.meta) {
                     DeskMetaBar(line: (pcState?.fastOn(app) == true ? "⚡ " : "") + line) { showingMeta = true }
                 }
                 if let failure {
@@ -199,7 +202,7 @@ struct DeskChatView: View {
                 .onPreferenceChange(DeskCardsHeightKey.self) { cardsHeight = $0 }
                 .frame(height: min(cardsHeight, 240))
                 .scrollDisabled(cardsHeight <= 240)
-                DeskInputBar(text: $draft, photos: $photos, limit: pcState?.photoLimit ?? 1,
+                DeskInputBar(text: $draft, photos: $photos, limit: app == .hermes ? 0 : (pcState?.photoLimit ?? 1),
                              focused: $inputFocused, suggestion: log.meta?.suggestion) { submitDraft() }
             }
         }
@@ -443,7 +446,7 @@ struct DeskChatView: View {
 
     private func stopTurn(force: Bool) async {
         guard let client = store.client(pcID) else { return }
-        stopState = "正在電腦上按停止…"
+        stopState = app == .hermes ? "正在中斷這次任務…" : "正在電腦上按停止…"
         do {
             let end = try await client.follow(try await client.stop(app, session: session.id, force: force), timeout: 30)
             stopState = end.state == "failed" ? "沒有成功：\(end.message)" : end.message

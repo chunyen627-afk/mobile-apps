@@ -211,6 +211,7 @@ public enum DeskText {
             return version.notice.map { "\(line)・\($0)" } ?? line
         }
         switch app {
+        case .hermes: return "版本 \(running)"
         case .codex: return "跑的是 \(running)，新版 \(installed) 已裝好：電腦閒置 10 分鐘後自動重開"
         case .claude: return "跑的是 \(running)，新版 \(installed) 已裝好：要自己重開 Claude 桌面版"
         }

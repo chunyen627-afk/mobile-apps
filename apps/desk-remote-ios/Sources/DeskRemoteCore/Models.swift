@@ -1,13 +1,14 @@
 import Foundation
 
-/// The two desktop apps the helper can read.
+/// Desktop services supported by the phone. A PC opts in to Hermes.
 public enum DeskApp: String, CaseIterable, Codable, Hashable, Sendable {
-    case claude, codex
+    case claude, codex, hermes
 
     public var displayName: String {
         switch self {
         case .claude: return "Claude"
         case .codex: return "Codex"
+        case .hermes: return "Hermes・本機 35B"
         }
     }
 }
@@ -207,6 +208,10 @@ public struct HelperState: Decodable, Equatable, Sendable {
     public var photoLimit: Int { can("photos") ? 10 : 1 }
     /// Photos a new conversation's first message may carry: none before helper 0.5.60.
     public var newSessionPhotoLimit: Int { can("new-photos") ? photoLimit : 0 }
+
+    public var desktopApps: [DeskApp] {
+        DeskApp.allCases.filter { $0 != .hermes || (can("hermes") && app(.hermes)?.available == true) }
+    }
 
     public func app(_ app: DeskApp) -> AppState? { apps[app.rawValue] }
     /// Links for the PC list; an app the phone does not know (a newer helper) is skipped.

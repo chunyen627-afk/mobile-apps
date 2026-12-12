@@ -73,11 +73,16 @@ struct DeskPCView: View {
                 }
             }
             Section("桌面版") {
-                ForEach(DeskApp.allCases, id: \.self) { app in
+                ForEach(state?.desktopApps ?? [.claude, .codex], id: \.self) { app in
                     NavigationLink(value: DeskRoute.sessions(pcID, app)) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(app.displayName).font(.headline)
-                            if let state, let line = DeskText.appState(state.app(app)) {
+                            if app == .hermes {
+                                Label(state?.app(app)?.running == true ? "可開新對話與執行任務" : "35B 未就緒，可查看對話",
+                                      systemImage: "desktopcomputer")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            } else if let state, let line = DeskText.appState(state.app(app)) {
                                 Text(line)
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)

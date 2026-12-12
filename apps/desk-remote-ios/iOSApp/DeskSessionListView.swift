@@ -88,7 +88,7 @@ struct DeskSessionListView: View {
 
     /// Once per visit: only when the helper can open it and says it has no window.
     private func launchIfClosed() async {
-        guard !launchTried, let client = store.client(pcID) else { return }
+        guard app != .hermes, !launchTried, let client = store.client(pcID) else { return }
         launchTried = true
         guard let state = try? await client.state(), state.can("launch"), state.app(app)?.running == false else { return }
         _ = try? await client.launch(app)
@@ -202,7 +202,7 @@ struct DeskNewSessionView: View {
     @State private var model: String?
     @State private var effort: String?
     @State private var mode: String?
-    private let clientId = UUID().uuidString
+    @State private var clientId = UUID().uuidString
 
     var body: some View {
         NavigationStack {
@@ -210,11 +210,15 @@ struct DeskNewSessionView: View {
                 Section {
                     // The conversation page's photo, camera and microphone buttons (asked 11/14:
                     // 「手機開新對話也要加上傳照片和語音那些功能」); sent with the toolbar button.
-                    DeskInputBar(text: $text, photos: $photos, limit: pcState?.newSessionPhotoLimit ?? 0,
+                    DeskInputBar(text: $text, photos: $photos, limit: app == .hermes ? 0 : (pcState?.newSessionPhotoLimit ?? 0),
                                  focused: $focused, inputID: "new-session-text", placeholder: "第一則訊息",
                                  sendButton: false) {}
                 } footer: {
-                    Text("電腦上的 \(app.displayName) 會開一個新對話（使用桌面版目前預設的資料夾），\(photos.isEmpty ? "" : "先貼上照片、")貼上這段文字並送出。")
+                    if app == .hermes {
+                        Text("交給這台電腦的 35B 執行。可用文字或語音輸入，離開此頁後任務仍會繼續。需要授權時請在電腦上處理。")
+                    } else {
+                        Text("電腦上的 \(app.displayName) 會開一個新對話（使用桌面版目前預設的資料夾），\(photos.isEmpty ? "" : "先貼上照片、")貼上這段文字並送出。")
+                    }
                 }
                 // The model and effort are picked on the new conversation's empty page before the
                 // first message (helper 0.5.36; the user 11/8: choose them when opening, not after).
@@ -277,6 +281,7 @@ struct DeskNewSessionView: View {
                                                     mode: mode, images: photos, force: force)
             let end = try await client.follow(first, timeout: 60) { status = $0.message }
             status = end.message
+            if end.state == "failed" { clientId = UUID().uuidString }
             if end.state == "done", let id = end.sessionId {
                 opened(SessionSummary(id: id, title: end.title ?? "新對話"))
             }

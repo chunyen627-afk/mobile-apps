@@ -1,5 +1,9 @@
 # 工具箱（toolbox-ios）
 
+## 0.8.0 build 46 · 桌面遙控加入 Hermes
+
+在「桌面遙控」選擇已配對且啟用 Hermes 的電腦，點「Hermes・本機 35B」和右上角的新增對話圖示。可打字或語音輸入、查看執行進度、停止本輪及接續手機建立的對話。模型離線時仍可讀取已保存的對話。沒有啟用的電腦維持原樣。需要電腦端新版小幫手，見[設定說明](../desk-remote-ios/README.md)。此版的 Hermes 不傳照片，不從手機核准工具權限。已實作手機介面，建置、模擬器和實機驗證待完成。
+
 **iPad mini 檢查（2026-12-03，模擬器全數通過）**：使用者要把 build 45 裝到 iPad mini 8。第一輪 [run 47095160649](https://github.com/chunyen627-afk/mobile-apps/actions/runs/47095160649) 在 iPad mini (A17 Pro)、iPadOS 26.5 模擬器（744×1133 點；雲端尚無 iPad mini 8 的模擬器）跑 365 項：364 項通過；手錶分頁新增的 iPad 版面截圖（儀表板、錶盤圖庫、導航、手錶工具、更新手錶，直式與橫式）全數完成、版面正常。唯一失敗的 `testWatchHubSettingsAndPower` 是測試點在開關列寬度 91% 處，iPad 的列較寬點不到開關；改為從右緣往內 28 點後重跑。第二輪 [run 47109374847](https://github.com/chunyen627-afk/mobile-apps/actions/runs/47109374847) 手錶測試與截圖全數通過；iPad 只剩 `IPadLayoutShots.test2Miner` 輸入控制密碼時欄位尚未取得鍵盤就打字（第一輪同一項通過），改為點到欄位取得鍵盤再打字；同輪 iPhone 的 `test38ClaudeUpdateIsPressedOnlyFromThePhone` 偶發逾時（第一輪通過，與 iPad 無關）。第三輪 [run 47124081846](https://github.com/chunyen627-afk/mobile-apps/actions/runs/47124081846) iPad 與 iPhone 兩個工作全數通過（iPad 工具箱 UI 18 項、相簿 UI 6 項、桌面遙控 UI 及各單元測試 0 失敗；188 張 iPad 截圖）。未見 iPad 版面問題。iPad mini 8（8.5 吋）實機、藍牙連手錶、SMB 相簿與 SideStore 安裝未驗證。
 
 工具箱 0.8.0 build 45 在「手錶連結 → 手錶工具 → 更新手錶」新增 iPhone 直連 Watch7 的更新器，適用於已安裝橋接 0.8.4 的手錶。開啟手錶 Wi-Fi 與無線偵錯，兩台裝置連到同一網路，首次輸入 IP、配對埠及六位配對碼。之後使用無線偵錯首頁的連線埠讀取實際版本。更新檔可隨私人 IPA 附帶，也可從 iPhone「檔案」一次匯入三個已簽署 APK。Android 覆蓋更新需沿用各套件既有簽章；公開建置不含私人 APK。「更新手錶」會先核對更新檔內容與版本需求，依序更新不足的原生錶面、流暢版及橋接，逐一讀回版本，安裝作業結束後送出關閉錶螢幕指令。中斷後可重讀並繼續。對應版本為原生 1.4（5）、流暢版 1.10.5（24）、橋接 0.8.6（26）。本次私人交付版已內附三個原簽章 APK；手機可直接配對並更新。已以 Android SDK 核對套件名稱、版本、內容與舊版簽章，並核對私人 IPA 內版本 0.8.0（45）、容量 86,042,566 位元組與上傳後 SHA-256 `9a1b97e120151b525a712bfdf468cd3a9c9b9e5186d38fa7de26acc93be733b1`。iPhone 模擬器 359 項 XCTest 通過，包含更新頁的配對與檔案控制。以本機模擬手錶端點驗證配對、三個測試 APK 的完整傳輸、讀回版本、重試略過與送出熄屏指令。Watch7 實機配對、覆蓋安裝、熄屏與照片外圈仍待驗證。[建置與測試紀錄](https://github.com/chunyen627-afk/mobile-apps/actions/runs/47042391654)
