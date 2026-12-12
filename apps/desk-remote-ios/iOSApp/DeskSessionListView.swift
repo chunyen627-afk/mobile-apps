@@ -16,6 +16,7 @@ struct DeskSessionListView: View {
     @State private var unreachable = false
     @State private var composing = false
     @State private var launchTried = false
+    @State private var launchNote: String?
     /// When the user had last looked before this visit: conversations written since get a dot.
     @State private var seenBefore: String?
     @State private var visited = false
@@ -25,6 +26,11 @@ struct DeskSessionListView: View {
             if let failure {
                 DeskNotice(text: failure, tint: .red)
                     .accessibilityIdentifier("sessions-error")
+            }
+            if let launchNote {
+                Label(launchNote, systemImage: "desktopcomputer")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("hermes-launch-status")
             }
             if let warning = list?.warning {
                 DeskNotice(text: warning)
@@ -88,8 +94,19 @@ struct DeskSessionListView: View {
 
     /// Once per visit: only when the helper can open it and says it has no window.
     private func launchIfClosed() async {
-        guard app != .hermes, !launchTried, let client = store.client(pcID) else { return }
+        guard !launchTried, let client = store.client(pcID) else { return }
         launchTried = true
+        if app == .hermes {
+            do {
+                let result = try await client.launch(app)
+                launchNote = result.message
+            } catch let error as HelperFailure {
+                launchNote = DeskText.failure(error)
+            } catch {
+                launchNote = "無法確認桌面版狀態"
+            }
+            return
+        }
         guard let state = try? await client.state(), state.can("launch"), state.app(app)?.running == false else { return }
         _ = try? await client.launch(app)
     }

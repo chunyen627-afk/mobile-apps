@@ -1386,6 +1386,68 @@ class HttpTests(FakeEnvironment):
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read())
 
+    def phone_bridge(self):
+        import hermes_phone
+        self.hub.hermes = hermes_phone.Bridge(self.fake.root, {})
+        online = mock.patch.object(hermes_phone, 'model_online', return_value=True)
+        self.addCleanup(online.stop)
+        online.start()
+        return self.hub.hermes
+
+    def test_hermes_requires_opt_in_and_bearer(self):
+        self.assertNotIn('hermes', self.get('/v1/state')[1]['apps'])
+        self.assertEqual(404, self.get('/v1/hermes/sessions')[0])
+        self.phone_bridge()
+        self.assertEqual(401, self.get('/v1/hermes/sessions', token=None)[0])
+        self.assertIn('hermes', self.get('/v1/state')[1]['capabilities'])
+        self.assertEqual([], self.get('/v1/hermes/sessions')[1]['sessions'])
+        self.assertEqual(404, self.get('/v1/hermes/sessions/other/events')[0])
+
+    def test_hermes_launch_is_fixed_and_idempotent(self):
+        bridge = self.phone_bridge()
+        bridge.home = self.fake.root
+        exe = bridge.home / 'hermes-agent/apps/desktop/release/win-unpacked/Hermes.exe'
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.touch()
+        start = mock.Mock()
+        bridge.launch(lambda _: True, start)
+        start.assert_not_called()
+        bridge.launch(lambda _: False, start)
+        bridge.launch(lambda _: False, start)
+        start.assert_called_once_with(str(exe), cwd=str(exe.parent))
+
+    def test_hermes_deduplicates_messages_and_rejects_other_threads(self):
+        bridge = self.phone_bridge()
+        payload = {'text': 'demo', 'clientMsgId': X}
+        with mock.patch.object(bridge, 'run') as run:
+            with mock.patch.object(self.runner, 'gate', return_value=None):
+                first = self.get('/v1/hermes/sessions', method='POST', body=payload)
+                again = self.get('/v1/hermes/sessions', method='POST', body=payload)
+                self.assertEqual(first[0], 200)
+                self.assertEqual(first[1]['id'], again[1]['id'])
+                self.assertEqual(self.get('/v1/actions/'+first[1]['id'])[1]['state'], 'running')
+                self.assertEqual(409, bridge.post(['sessions'], dict(payload, text='different'))[0])
+                self.assertEqual(409, bridge.post(['sessions','other','stop'], {})[0])
+                self.assertEqual(400, bridge.post(['sessions'], dict(payload, image='abc'))[0])
+            run.assert_called_once()
+        with mock.patch.object(self.runner, 'gate', return_value=(423, h.error('locked','locked'))):
+            self.assertEqual(423, self.get('/v1/hermes/launch', method='POST', body={})[0])
+
+    def test_hermes_events_survive_reconnect(self):
+        bridge = self.phone_bridge()
+        con = bridge.connect()
+        try:
+            with con:
+                con.execute("INSERT INTO chats VALUES('a','b','demo','')")
+                bridge.event(con, 'a', 'user', 'hello')
+                bridge.event(con, 'a', 'assistant', 'world')
+            page = self.get('/v1/hermes/sessions/a/events')[1]
+            self.assertTrue(page['reset'])
+            self.assertEqual(['hello', 'world'], [e['text'] for e in page['events']])
+            self.assertEqual([], bridge.page('a',page['cursor'],page['epoch'],0)[1]['events'])
+        finally:
+            con.close()
+
     def test_health_is_open_and_v1_needs_the_token(self):
         self.assertEqual(self.get('/health', token=None)[0], 200)
         self.assertEqual(self.get('/v1/state', token=None)[0], 401)

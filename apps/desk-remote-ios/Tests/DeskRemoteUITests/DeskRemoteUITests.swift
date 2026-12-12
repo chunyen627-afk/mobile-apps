@@ -291,6 +291,26 @@ final class DeskRemoteUITests: XCTestCase {
         snapshot("15-new-session-chat")
     }
 
+    func test44HermesLaunchAndNewConversation() throws {
+        let helper = try helperSettings()
+        let closed = try XCTUnwrap(ProcessInfo.processInfo.environment["DESK_CLOSED_PORT"])
+        launch(pc: "示範電腦|\(helper.host)|\(closed)|\(helper.token)")
+        openSessions("hermes")
+        XCTAssertTrue(element("hermes-launch-status").waitForExistence(timeout: 15))
+        let new = element("new-session")
+        XCTAssertTrue(new.waitForExistence(timeout: 10))
+        new.tap()
+        let field = element("new-session-text")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("hello")
+        XCTAssertFalse(element("chat-photo").exists)
+        XCTAssertTrue(element("chat-mic").exists)
+        app.buttons["new-session-send"].tap()
+        XCTAssertTrue(text("Hermes demo: hello").waitForExistence(timeout: 25))
+        snapshot("44-hermes-chat")
+    }
+
     func test16AnswerOptionQuestion() throws {
         try launchWithHelper()
         openChat("claude", claudeQuestion)

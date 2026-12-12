@@ -1,0 +1,395 @@
+"""Optional Hermes Gateway bridge for paired phones. No extra network listener."""
+import asyncio
+from contextlib import closing
+import datetime as dt
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+
+
+def fail(status, message):
+    return status, {'ok': False, 'error': 'hermes', 'message': message}
+
+
+def read(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def interpreter(home):
+    # Use the installed environment selected by Hermes, not the helper's Python.
+    candidates = sorted((home / 'installs').glob('*/facts.json'),
+                        key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in candidates:
+        env = Path(read(path)['packages']['venv']['environment'])
+        exe = (env / 'Scripts/python.exe').resolve()
+        if exe.is_relative_to((home / 'installs').resolve()) and exe.is_file():
+            return exe
+    raise FileNotFoundError('Hermes environment')
+
+
+def model_online(cfg):
+    client = http.client.HTTPConnection('127.0.0.1', cfg['port'], timeout=1.5)
+    try:
+        client.request('GET', '/v1/status')
+        reply = client.getresponse()
+        state = json.loads(reply.read(65536))
+        # An unloaded idle engine can start on demand; a stopped server cannot.
+        return reply.status == 200 and state.get('model') == cfg['model']
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return False
+    finally:
+        client.close()
+
+
+def configured(folder):
+    path = folder / 'hermes-local.json'
+    if not path.is_file():
+        return None
+    try:
+        cfg = read(path)
+        if cfg.get('enabled') is not True:
+            return None
+        if not (isinstance(cfg['port'], int) and 1024 <= cfg['port'] <= 65535
+                and all(re.fullmatch(r'[A-Za-z0-9._-]{1,128}', cfg[k]) for k in ('model', 'provider'))
+                and Path(cfg['cwd']).is_absolute() and Path(cfg['cwd']).is_dir()):
+            raise ValueError()
+        return Bridge(folder, cfg)
+    except Exception:
+        import logging
+        logging.warning('Hermes bridge disabled: check local settings')
+        return None
+
+
+class Bridge:
+    """Only threads created via this helper can be read, resumed or interrupted."""
+    def __init__(self, folder, cfg):
+        self.cfg = cfg
+        self.folder = folder
+        self.db = folder / 'hermes-phone.sqlite3'
+        self.home = Path(os.environ.get('LOCALAPPDATA', folder)) / 'hermes'
+        self.changed = threading.Condition()
+        self.active = self.process = None
+        self.health = (0, False)
+        with closing(self.connect()) as con, con:
+            con.executescript("""
+              CREATE TABLE IF NOT EXISTS chats(
+                id TEXT PRIMARY KEY, sid TEXT UNIQUE, title TEXT, updated TEXT);
+              CREATE TABLE IF NOT EXISTS jobs(
+                id TEXT PRIMARY KEY, fingerprint TEXT, kind TEXT, chat TEXT,
+                state TEXT, message TEXT, admitted INTEGER DEFAULT 0);
+              CREATE TABLE IF NOT EXISTS events(
+                seq INTEGER PRIMARY KEY, chat TEXT, ts TEXT, kind TEXT,
+                text TEXT, tool TEXT, failed INTEGER);
+              CREATE INDEX IF NOT EXISTS by_chat ON events(chat,seq);
+            """)
+            for job in con.execute("SELECT * FROM jobs WHERE state='running'").fetchall():
+                self.finish(con, job['id'], '連線中斷，請先在 Hermes 確認進度。為避免重複執行，沒有重送。', True)
+
+    def connect(self):
+        con = sqlite3.connect(self.db, timeout=3)
+        con.row_factory = sqlite3.Row
+        return con
+
+    def available(self):
+        if time.monotonic() > self.health[0]:
+            self.health = (time.monotonic() + 5, model_online(self.cfg))
+        return self.health[1]
+
+    def decorate(self, state):
+        state['apps']['hermes'] = {'available': True, 'running': self.available()}
+        state['capabilities'] = [*state['capabilities'], 'hermes']
+        state['stop'] = [*state.get('stop', []), 'hermes']
+        return state
+
+    def launch(self, running, start):
+        # There is no caller-supplied path, process name or command line.
+        exe = self.home / 'hermes-agent/apps/desktop/release/win-unpacked/Hermes.exe'
+        with self.changed:
+            if running('Hermes.exe'):
+                message = 'Hermes 桌面版已在執行'
+            elif not exe.is_file() or not start:
+                return fail(404, '找不到 Hermes 桌面版，請檢查電腦上的安裝位置')
+            elif time.monotonic() < getattr(self, 'launch_until', 0):
+                message = 'Hermes 桌面版啟動中'
+            else:
+                try:
+                    start(str(exe), cwd=str(exe.parent))
+                except OSError:
+                    return fail(503, '無法啟動 Hermes 桌面版')
+                self.launch_until = time.monotonic() + 12
+                message = '正在開啟 Hermes 桌面版'
+        return 200, dict(id=uuid.uuid4().hex, app='hermes', kind='launch',
+                         state='done', message=message)
+
+    def sessions(self, limit):
+        with closing(self.connect()) as con:
+            rows = con.execute("""SELECT c.*, EXISTS(SELECT 1 FROM jobs j
+                WHERE j.chat=c.id AND j.state='running') AS busy FROM chats c
+                ORDER BY updated DESC, rowid DESC LIMIT ?""", (max(1, min(100, limit)),))
+            chats = [dict(id=r['id'], title=r['title'], updatedAt=r['updated'], hasTranscript=True,
+                          status='active' if r['busy'] else 'idle') for r in rows]
+        warning = None if self.available() else '請在電腦的 AI 控制台載入 35B。仍可查看手機建立的對話。'
+        return 200, dict(ok=True, app='hermes', sessions=chats, warning=warning)
+
+    def page(self, chat, after, epoch, wait):
+        deadline = time.monotonic() + min(max(wait, 0), 15)
+        with self.changed, closing(self.connect()) as con:
+            if not con.execute('SELECT 1 FROM chats WHERE id=?', (chat,)).fetchone():
+                return fail(404, '找不到這個手機對話')
+            while True:
+                busy = con.execute("SELECT 1 FROM jobs WHERE chat=? AND state='running'", (chat,)).fetchone()
+                version = chat + ('-run' if busy else '-idle')
+                reset = version != epoch
+                rows = con.execute('SELECT * FROM events WHERE chat=? AND seq>? ORDER BY seq DESC LIMIT 301',
+                                   (chat, 0 if reset else max(0, after))).fetchall()
+                left = deadline - time.monotonic()
+                if reset or rows or left <= 0:
+                    break
+                self.changed.wait(left)
+            events = [dict(seq=r['seq'], ts=r['ts'], kind=r['kind'], text=r['text'],
+                           tool=r['tool'], isError=bool(r['failed'])) for r in reversed(rows[:300])]
+            return 200, dict(ok=True, epoch=version, reset=reset or len(rows)>300, earlier=len(rows)>300,
+                             events=events, cursor=events[-1]['seq'] if events else after,
+                             status='working' if busy else 'idle')
+
+    def status(self, ident, con=None):
+        if con is None:
+            with closing(self.connect()) as db:
+                return self.status(ident, db)
+        job = con.execute('SELECT j.*,c.title FROM jobs j LEFT JOIN chats c ON j.chat=c.id WHERE j.id=?',
+                          (ident,)).fetchone()
+        if not job:
+            return fail(404, '找不到手機任務')
+        state = 'done' if job['admitted'] else job['state']
+        return 200, dict(id=ident, app='hermes', state=state, kind=job['kind'], sessionId=job['chat'],
+                         title=job['title'], message=job['message'], verified=bool(job['admitted']))
+
+    def event(self, con, chat, kind, text, tool=None, failed=False):
+        con.execute('INSERT INTO events(chat,ts,kind,text,tool,failed) VALUES(?,?,?,?,?,?)',
+                    (chat, now(), kind, text[:64000], tool, failed))
+        con.execute('UPDATE chats SET updated=? WHERE id=?', (now(), chat))
+
+    def finish(self, con, ident, text, failed):
+        job = con.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone()
+        if job and job['state']=='running':
+            if job['admitted']:
+                self.event(con, job['chat'], 'status' if failed else 'assistant', text, failed=failed)
+            con.execute('UPDATE jobs SET state=?,message=? WHERE id=?',
+                        ('failed' if failed else 'done', text[:200] if failed else '已送出', ident))
+
+    def post(self, parts, data):
+        if parts == ['sessions']:
+            kind, chat = 'new', None
+        elif len(parts)==3 and parts[0]=='sessions' and parts[2] in ('messages','stop'):
+            kind, chat = ('send' if parts[2]=='messages' else 'stop'), parts[1]
+        else:
+            return fail(404, '不支援此操作')
+        if kind == 'stop':
+            with self.changed:
+                if not self.active or self.active[1] != chat or not self.process:
+                    return fail(409, '沒有可停止的手機任務')
+                try:
+                    self.process.stdin.write('stop\n')
+                    self.process.stdin.flush()
+                except (OSError, ValueError):
+                    return fail(409, '任務已結束')
+                return 200, dict(id=uuid.uuid4().hex, app='hermes', kind='stop', state='done',
+                                 sessionId=chat, message='已送出停止要求，請等候 Hermes 回報。')
+        if set(data)-{'text','clientMsgId','force'}:
+            return fail(400, 'Hermes 目前只接受文字和語音轉成的文字')
+        text = data.get('text')
+        if not isinstance(text, str) or not text.strip() or len(text)>16000 or '\0' in text:
+            return fail(400, '請輸入 1 到 16000 字')
+        try:
+            ident = 'hermes-' + uuid.UUID(str(data.get('clientMsgId'))).hex
+            fingerprint = hashlib.sha256(json.dumps([kind,chat,text]).encode()).hexdigest()
+        except ValueError:
+            return fail(400, '訊息編號無效')
+        with self.changed, closing(self.connect()) as con, con:
+            old = con.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone()
+            if old:
+                if old['state']=='failed' and not old['admitted']:
+                    return fail(409, '上次送出狀態不明，請先在 Hermes 確認，再重新輸入。')
+                if old['fingerprint']!=fingerprint:
+                    return fail(409, '請關閉輸入頁後重開，避免重複送出')
+                return self.status(ident, con)
+            if self.active:
+                return fail(409, '35B 正在執行手機任務，請等本輪完成')
+            sid = None
+            if chat is not None:
+                row = con.execute('SELECT sid FROM chats WHERE id=?',(chat,)).fetchone()
+                if not row:
+                    return fail(404, '找不到這個手機對話')
+                sid = row[0]
+            if not self.available():
+                return fail(503, '本機 35B 尚未就緒，請先在 AI 控制台載入')
+            chat = chat or uuid.uuid4().hex
+            con.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,0)',
+                        (ident,fingerprint,kind,chat,'running','正在連線到 Hermes…'))
+            con.commit()
+            self.active = (ident,chat)
+            threading.Thread(target=self.run, args=(ident,chat,sid,text.strip()), daemon=True).start()
+            return self.status(ident, con)
+
+    def run(self, ident, chat, sid, text):
+        reason = '無法確認執行結果，請查看電腦上的 Hermes。'
+        try:
+            exe = interpreter(self.home)
+            env = dict(os.environ, HERMES_HOME=str(self.home), PYTHONUTF8='1')
+            env.pop('HERMES_TUI_GATEWAY_URL',None)
+            with subprocess.Popen([str(exe), '-I', '-X', 'utf8', str(Path(__file__).resolve())],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    encoding='utf8', env=env, cwd=self.cfg['cwd'],
+                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+                proc.stdin.write(json.dumps(dict(cfg=self.cfg, sid=sid, text=text, request=ident))+'\n')
+                proc.stdin.flush()
+                with self.changed:
+                    self.process = proc
+                for line in proc.stdout:
+                    if not line.startswith('HERMES_PHONE:'):
+                        continue
+                    msg = json.loads(line.split(':',1)[1])
+                    with self.changed, closing(self.connect()) as con, con:
+                        if msg['type']=='accepted':
+                            if sid and sid!=msg['sid']:
+                                raise RuntimeError('session mismatch')
+                            if not sid:
+                                title = '手機 · '+' '.join(text.split())[:36]
+                                con.execute('INSERT INTO chats VALUES(?,?,?,?)',(chat,msg['sid'],title,now()))
+                            self.event(con, chat, 'user', text)
+                            con.execute("UPDATE jobs SET admitted=1,message='Hermes 已收到' WHERE id=?", (ident,))
+                        elif msg['type']=='tool':
+                            self.event(con, chat, msg['kind'], msg['text'], msg['tool'], msg['failed'])
+                        elif msg['type']=='result':
+                            self.finish(con,ident,msg['text'],msg['failed'])
+                        self.changed.notify_all()
+        except Exception:
+            reason = '無法連線到 Hermes，請在電腦確認安裝及本機 35B 設定。'
+        finally:
+            with self.changed, closing(self.connect()) as con, con:
+                self.finish(con,ident,reason,True)
+                self.active = self.process = None
+                self.changed.notify_all()
+
+
+def emit(event_type, **values):
+    print('HERMES_PHONE:'+json.dumps(dict(type=event_type,**values)),flush=True)
+
+
+def problem(text):
+    emit('result',text=text,failed=True)
+
+
+async def worker():
+    """Runs under Hermes' own interpreter, with messages on private pipes only."""
+    data = json.loads(sys.stdin.readline())
+    cfg, sid = data['cfg'], data['sid']
+    home = Path(os.environ['HERMES_HOME'])
+    sys.path.insert(0,str(home/'hermes-agent'))
+    import hermes_yaml as yaml
+    from hermes_cli.gateway_client import connect_gateway
+    from hermes_cli.gateway_chat_view import GatewayChatView
+    settings = yaml.safe_load((home/'config.yaml').read_bytes())
+    model = settings['model']
+    provider = settings['providers'][cfg['provider']]
+    url = 'http://127.0.0.1:%d/v1' % cfg['port']
+    if (model.get('provider') != cfg['provider'] or model.get('default') != cfg['model']
+        or any((record.get('base_url') or '').rstrip('/')!=url for record in (model,provider))
+        or not model_online(cfg)):
+        return problem('Hermes 預設並非指定的本機 35B，已取消送出。')
+
+    class Output:
+        def on_tool_progress(self, event, tool, *args, **kw):
+            start = event=='tool.started'
+            failed = bool(kw.get('is_error'))
+            name = str(tool or 'tool')[:80]
+            emit('tool',kind='tool_call' if start else 'tool_result',tool=name,failed=failed,
+                 text=('執行 '+name if start else '工具回報錯誤' if failed else '執行完成'))
+
+        def on_text_delta(self, text):
+            pass  # Only committed responses go to the phone.
+
+        def emit_result(self, result, **kw):
+            text = result.get('final_response') or ''
+            if result.get('interrupted'):
+                problem('本次任務已停止。')
+            elif result.get('failed') or kw.get('exit_code') or not text.strip():
+                problem('本輪未完成，請到 Hermes 桌面版查看是否有權限、確認問題或模型錯誤。')
+            else:
+                emit('result',text=text,failed=False)
+            return kw.get('exit_code',0)
+
+    async with connect_gateway() as client:
+        snap = (await client.rpc('session.resume',session_id=sid) if sid else
+                await client.rpc('session.create',request_id=data['request'],source='gui',
+                                 cwd=cfg['cwd'],title='手機 · '+' '.join(data['text'].split())[:36]))
+        info = snap.get('info') or {}
+        if (info.get('provider')!=cfg['provider'] or info.get('model')!=cfg['model']
+                or (sid and sid!=snap.get('stored_session_id'))):
+            return problem('這個對話未使用指定的本機模型，已取消送出。')
+        if snap.get('running') or snap.get('prompts') or snap.get('pending'):
+            return problem('此對話還在執行或等待確認，請先到 Hermes 桌面版查看。')
+
+        class MobileView(GatewayChatView):
+            async def submit(self, text):
+                receipt = await super().submit(text)
+                if (receipt or {}).get('admission_id'):
+                    emit('accepted',sid=self.session_id)
+                return receipt
+
+        view = MobileView(client,snap,quiet=True,emitter=Output(),resumed=bool(sid))
+        view.unattended = False
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        def listen():
+            if os.read(sys.stdin.fileno(),16).strip()==b'stop':
+                loop.call_soon_threadsafe(stop.set)
+        threading.Thread(target=listen,daemon=True).start()
+        async def interrupt():
+            await stop.wait()
+            if getattr(view,'finite_admission',None) and view.finite_admission not in view.completions:
+                await view.command('/stop')
+        task=asyncio.create_task(interrupt())
+        try:
+            await view.run(data['text'],oneshot=True)
+        finally:
+            task.cancel()
+
+
+class DemoBridge(Bridge):
+    """Isolated simulator fixtures, enabled only by the fake desktop helper."""
+    def available(self):
+        return True
+
+    def launch(self, running, start):
+        return 200, dict(id='demo', app='hermes', kind='launch', state='done', message='Hermes 示範桌面已開啟')
+
+    def run(self, ident, chat, sid, text):
+        with self.changed, closing(self.connect()) as con, con:
+            if not sid:
+                con.execute('INSERT INTO chats VALUES(?,?,?,?)',(chat,chat,text[:36],now()))
+            self.event(con,chat,'user',text)
+            con.execute("UPDATE jobs SET admitted=1 WHERE id=?", (ident,))
+            self.finish(con,ident,'Hermes demo: '+text,False)
+            self.active = None
+            self.changed.notify_all()
+
+
+if __name__=='__main__':
+    try:
+        asyncio.run(worker())
+    except Exception:
+        problem('Hermes Gateway 無法完成請求，請先在電腦確認服務與對話狀態。')

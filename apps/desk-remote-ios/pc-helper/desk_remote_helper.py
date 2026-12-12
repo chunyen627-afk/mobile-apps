@@ -39,7 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.98'
+VERSION = '0.5.99'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -7381,6 +7381,13 @@ def handler_for(hub, gate, networks, runner=None):
             body = self.read_body(PHOTO_BODY if photos else MAX_BODY)
             if body is None:
                 return None
+            if parts[:1] == ['hermes'] and getattr(hub, 'hermes', None):
+                denied = runner.gate(False, needs_front=False)
+                if denied:
+                    return self.send_json(*denied)
+                if parts == ['hermes', 'launch']:
+                    return self.send_json(*hub.hermes.launch(process_running, getattr(os, 'startfile', None)))
+                return self.send_json(*hub.hermes.post(parts[1:], body))
             if parts == ['selfcheck']:
                 return self.send_json(*runner.submit('selfcheck', None, None, body))
             if parts[1:] == ['launch'] and parts[0] in APPS:
@@ -7405,8 +7412,17 @@ def handler_for(hub, gate, networks, runner=None):
                     return int(query.get(name, [default])[0])
                 except ValueError:
                     return default
+            bridge = getattr(hub, 'hermes', None) if runner is not None else None
             if parts == ['state']:
-                return self.send_json(200, hub.state())
+                state = hub.state()
+                return self.send_json(200, bridge.decorate(state) if bridge else state)
+            if bridge and parts == ['hermes', 'sessions']:
+                return self.send_json(*bridge.sessions(number('limit', 50)))
+            if (bridge and len(parts)==4 and parts[:2]==['hermes', 'sessions'] and parts[3]=='events'):
+                return self.send_json(*bridge.page(parts[2], number('after', 0),
+                                                  query.get('epoch', [''])[0], number('wait', 0)))
+            if bridge and len(parts)==2 and parts[0]=='actions' and parts[1].startswith('hermes-'):
+                return self.send_json(*bridge.status(parts[1]))
             if parts == ['selfcheck']:
                 found = runner.last_selfcheck if runner is not None else None
                 return self.send_json(200, {'report': found})
@@ -8281,6 +8297,10 @@ def main(argv=None):
             cfg['port'] = args.fake_port
         networks = [ipaddress.ip_network(item) for item in cfg['allowed_networks']]
         hub = Hub(cfg['pc_name'], fake.sources(), FixedPresence(presence), on_events=fake.on_events)
+        if args.fake_closed:
+            # Simulator-only adapter. Never loads a real profile, executable or gateway.
+            from hermes_phone import DemoBridge
+            hub.hermes = DemoBridge(fake.root, {})
         hub.strings = load_strings()  # FakeDriver reads the model button's prefix before build_driving
         if args.fake_usage:
             hub.usage = fake_fresh_usage(hub.usage, *args.fake_usage.split('=', 1))
@@ -8334,6 +8354,10 @@ def main(argv=None):
     notify = notifier.post if (cfg.get('notify') or {}).get('topic') else None
     pc_name = cfg.get('pc_name') or os.environ.get('COMPUTERNAME', 'PC')
     hub = Hub(pc_name, real_sources(cfg), WindowsPresence())
+    # Separate, local opt-in. Never expose Gateway transport or model ports to the LAN.
+    if cfg.get('drive_windows', True) and (path.parent / 'hermes-local.json').is_file():
+        import hermes_phone
+        hub.hermes = hermes_phone.configured(path.parent)
     if cfg.get('codex_live_limits', True):
         live = CodexLiveLimits()
         hub.sources['codex'].live = live

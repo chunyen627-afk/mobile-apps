@@ -10,3 +10,5 @@ DerivedData/
 pc-helper/config.json
 pc-helper/*.log
 *.local.json
+pc-helper/hermes-local.json
+pc-helper/hermes-phone.sqlite3*

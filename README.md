@@ -1,5 +1,7 @@
 # Mobile Apps
 
+工具箱 0.8.0 build 47 可從「桌面遙控」自動開啟已設定的 Hermes 桌面程式，使用本機 35B 進行多輪工作。[使用說明與驗證狀態](apps/toolbox-ios/README.md)。
+
 工具箱 0.8.0 build 46 在[桌面遙控](apps/desk-remote-ios/README.md)加入可選的 Hermes 本機 35B 任務入口。僅在支援的電腦顯示。手機端已實作，驗證狀態見[工具箱紀錄](apps/toolbox-ios/README.md)。
 
 個人手機 App 專案集。每個 App 有獨立目錄、使用說明與編譯流程。
