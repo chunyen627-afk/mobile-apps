@@ -398,12 +398,18 @@ struct DeskConsoleCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(info.mode + (info.busy ? "・切換中" : ""), systemImage: "desktopcomputer")
-                .font(.headline)
-                .accessibilityIdentifier("hermes-console-mode")
-            Label("35B \(info.modelLabel)", systemImage: info.ready ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(info.ready ? Color.green : Color.secondary)
-                .accessibilityIdentifier("hermes-model-status")
+            HStack {
+                Image(systemName: "desktopcomputer").accessibilityHidden(true)
+                Text(info.mode + (info.busy ? "・切換中" : ""))
+                    .accessibilityIdentifier("hermes-console-mode")
+            }
+            .font(.headline)
+            HStack {
+                Image(systemName: info.ready ? "checkmark.circle.fill" : "circle.dashed").accessibilityHidden(true)
+                Text("35B \(info.modelLabel)")
+                    .accessibilityIdentifier("hermes-model-status")
+            }
+            .foregroundStyle(info.ready ? Color.green : Color.secondary)
             if let mining = info.mining {
                 Text("挖礦　\(mining)")
             }

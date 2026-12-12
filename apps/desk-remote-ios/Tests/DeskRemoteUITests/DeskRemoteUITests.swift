@@ -297,8 +297,10 @@ final class DeskRemoteUITests: XCTestCase {
         launch(pc: "示範電腦|\(helper.host)|\(closed)|\(helper.token)")
         openSessions("hermes")
         XCTAssertTrue(element("hermes-launch-status").waitForExistence(timeout: 15))
-        XCTAssertTrue(element("hermes-console-mode").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("hermes-model-status").exists)
+        let mode = app.staticTexts["hermes-console-mode"]
+        let model = app.staticTexts["hermes-model-status"]
+        XCTAssertTrue(waitFor(mode, labelContains: "小型遊戲", timeout: 10))
+        XCTAssertTrue(waitFor(model, labelContains: "已關閉", timeout: 10))
         let daily = element("hermes-daily")
         XCTAssertTrue(daily.waitForExistence(timeout: 10))
         XCTAssertTrue(settled(daily))
@@ -306,7 +308,8 @@ final class DeskRemoteUITests: XCTestCase {
         let confirm = app.alerts.buttons["切回日常"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
-        XCTAssertTrue(waitFor(element("hermes-console-mode"), labelContains: "日常", timeout: 15))
+        XCTAssertTrue(waitFor(mode, labelContains: "日常", timeout: 15))
+        XCTAssertTrue(waitFor(model, labelContains: "已載入", timeout: 10))
         XCTAssertFalse(daily.exists)
         let new = element("new-session")
         XCTAssertTrue(new.waitForExistence(timeout: 10))
