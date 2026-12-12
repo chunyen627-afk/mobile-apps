@@ -78,7 +78,7 @@ struct DeskPCView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(app.displayName).font(.headline)
                             if app == .hermes {
-                                Label(state?.app(app)?.running == true ? "可開新對話與執行任務" : "35B 未就緒，可查看對話",
+                                Label(failure != nil ? "狀態不明，請重新整理" : (state?.console?.summary ?? "點入查看對話"),
                                       systemImage: "desktopcomputer")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)

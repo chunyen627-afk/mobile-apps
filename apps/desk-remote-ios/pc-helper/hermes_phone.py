@@ -40,18 +40,65 @@ def interpreter(home):
     raise FileNotFoundError('Hermes environment')
 
 
-def model_online(cfg):
+MODES = {'daily': '日常', 'light': '小型遊戲', 'game': '大型遊戲／設計',
+         'ai35': 'AI 專用', 'mining': '挖礦專用', 'quiet': '省電靜音',
+         'protected': '保護模式', 'stop': '全部停止'}
+
+
+def panel_state(cfg):
+    if not cfg.get('console'):
+        return {}
+    try:
+        state = read(Path(cfg['console']) / 'console-state.json')
+        if state.get('closed') or not -2 <= time.time()-float(state.get('updated', 0)) <= 10:
+            return {}
+        return state
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def probe(cfg, panel):
     client = http.client.HTTPConnection('127.0.0.1', cfg['port'], timeout=1.5)
     try:
         client.request('GET', '/v1/status')
         reply = client.getresponse()
         state = json.loads(reply.read(65536))
-        # An unloaded idle engine can start on demand; a stopped server cannot.
-        return reply.status == 200 and state.get('model') == cfg['model']
+        if reply.status != 200 or state.get('model') != cfg['model']:
+            return 'unknown', False
+        if state.get('loaded') is True:
+            return ('working' if (state.get('activity') or {}).get('in_flight') else 'loaded'), True
+        if state.get('loading'):
+            return 'loading', False
+        if state.get('loaded') is False and (state.get('auto_load') or panel.get('released')):
+            return 'standby', True
+        return ('unloaded' if state.get('loaded') is False else 'unknown'), False
+    except ConnectionRefusedError:
+        if panel.get('busy') and panel.get('owned_pids'):
+            return 'loading', False
+        return ('unknown' if panel.get('owned_pids') else 'off'), False
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
-        return False
+        return 'unknown', False
     finally:
         client.close()
+
+
+def model_online(cfg):
+    return probe(cfg, panel_state(cfg))[1]
+
+
+def console_summary(cfg, panel):
+    phase, ready = probe(cfg, panel)
+    mode = panel.get('mode')
+    detail = panel.get('detail') or ''
+    def field(pattern):
+        match = re.search(pattern, detail)
+        return match[1] if match else None
+    return dict(mode=MODES.get(mode,'控制台未連線'), phase=phase, ready=ready,
+                busy=bool(panel.get('busy') or panel.get('pending_login')),
+                mining=field(r'挖礦：([^｜\n]{1,45})'), tps=field(r'35B：([^\n]{1,52})'),
+                memory=field(r'可用記憶體 ([0-9.]+ GiB)'),
+                vram=(re.search(r'（([0-9.]+%)）', panel.get('vram',''))[1]
+                      if re.search(r'（([0-9.]+%)）', panel.get('vram','')) else None))
 
 
 def configured(folder):
@@ -83,6 +130,7 @@ class Bridge:
         self.changed = threading.Condition()
         self.active = self.process = None
         self.health = (0, False)
+        self.pending_load = None
         with closing(self.connect()) as con, con:
             con.executescript("""
               CREATE TABLE IF NOT EXISTS chats(
@@ -108,8 +156,59 @@ class Bridge:
             self.health = (time.monotonic() + 5, model_online(self.cfg))
         return self.health[1]
 
+    def summary(self):
+        panel = panel_state(self.cfg)
+        summary = console_summary(self.cfg, panel)
+        summary['canLoad'] = bool(panel.get('phone_load') and panel.get('prepared')
+                                  and panel.get('mode') in MODES and panel['mode'] != 'protected'
+                                  and not summary['busy'] and not self.active
+                                  and summary['phase'] in ('off','standby','unloaded'))
+        if self.pending_load:
+            request, stamp = self.pending_load
+            if panel.get('last_request') == request:
+                if panel.get('error'):
+                    summary['issue'] = '控制台載入失敗，請查看電腦上的紀錄。'
+                elif not summary['busy'] and summary['phase'] in ('loaded','working'):
+                    self.pending_load = None
+            elif time.monotonic()-stamp < 12:
+                summary.update(canLoad=False, busy=True)
+            else:
+                summary['issue'] = '控制台尚未回應，請檢查電腦連線。'
+        return summary
+
+    def load_model(self, body):
+        # No arbitrary action, launch argument or path is accepted from the phone.
+        if body:
+            return fail(400,'載入 35B 不接受額外參數')
+        with self.changed:
+            state = self.summary()
+            if state['phase'] in ('loaded','working'):
+                return 200, dict(id=uuid.uuid4().hex, app='hermes', kind='load',
+                                 state='done', message='35B 已載入')
+            if not state['canLoad']:
+                return fail(409,'控制台未就緒、正在切換或處於保護模式，未變更挖礦。')
+            folder = Path(self.cfg['console'])
+            ident = uuid.uuid4().hex
+            target = folder/'console-request.json'
+            temp = folder/('phone-'+ident+'.tmp')
+            try:
+                if target.exists():
+                    return fail(409,'控制台正在處理其他要求')
+                temp.write_text(json.dumps(dict(id=ident, action='mobile35', at=time.time())),
+                                encoding='utf8')
+                temp.rename(target)  # Windows rename refuses to overwrite a concurrent request.
+            except OSError:
+                return fail(503,'無法送出載入要求，請檢查控制台')
+            finally:
+                temp.unlink(missing_ok=True)
+            self.pending_load = (ident,time.monotonic())
+            self.health = (0, False)
+            return 200, dict(id=ident, app='hermes', kind='load', state='done',
+                             message='已送出載入要求，等待 35B 就緒。')
+
     def decorate(self, state):
-        state['apps']['hermes'] = {'available': True, 'running': self.available()}
+        state['console'] = self.summary()
+        state['apps']['hermes'] = {'available': True, 'running': state['console']['ready']}
         state['capabilities'] = [*state['capabilities'], 'hermes']
         state['stop'] = [*state.get('stop', []), 'hermes']
         return state
@@ -141,8 +240,13 @@ class Bridge:
                 ORDER BY updated DESC, rowid DESC LIMIT ?""", (max(1, min(100, limit)),))
             chats = [dict(id=r['id'], title=r['title'], updatedAt=r['updated'], hasTranscript=True,
                           status='active' if r['busy'] else 'idle') for r in rows]
-        warning = None if self.available() else '請在電腦的 AI 控制台載入 35B。仍可查看手機建立的對話。'
-        return 200, dict(ok=True, app='hermes', sessions=chats, warning=warning)
+        summary = self.summary()
+        warning = summary.get('issue')
+        if summary['mode']=='保護模式':
+            warning = '上次異常關機。請先在電腦確認狀態，手機不會解除保護。'
+        elif not summary['ready'] and not summary['canLoad'] and not summary['busy'] and not warning:
+            warning = '35B 尚未就緒。仍可查看先前對話，請確認電腦端控制台。'
+        return 200, dict(ok=True, app='hermes', sessions=chats, warning=warning, console=summary)
 
     def page(self, chat, after, epoch, wait):
         deadline = time.monotonic() + min(max(wait, 0), 15)
@@ -191,6 +295,8 @@ class Bridge:
                         ('failed' if failed else 'done', text[:200] if failed else '已送出', ident))
 
     def post(self, parts, data):
+        if parts == ['load']:
+            return self.load_model(data)
         if parts == ['sessions']:
             kind, chat = 'new', None
         elif len(parts)==3 and parts[0]=='sessions' and parts[2] in ('messages','stop'):
@@ -371,6 +477,9 @@ async def worker():
 
 class DemoBridge(Bridge):
     """Isolated simulator fixtures, enabled only by the fake desktop helper."""
+    def summary(self):
+        return dict(mode='日常',phase='loaded',ready=True,busy=False,canLoad=False)
+
     def available(self):
         return True
 

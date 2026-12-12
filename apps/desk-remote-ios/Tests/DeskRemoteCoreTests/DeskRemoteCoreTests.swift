@@ -445,6 +445,11 @@ final class MetaAndUsageTests: XCTestCase {
             XCTAssertEqual(state.canStop(.hermes), enabled)
             XCTAssertEqual(state.desktopApps.prefix(2).map(\.rawValue), ["claude", "codex"])
         }
+        let list = try HelperClient.decode(SessionList.self, status: 200, data: data("""
+        {"app":"hermes","sessions":[],"console":{"mode":"小型遊戲","phase":"off","ready":false,"busy":false,"canLoad":true}}
+        """))
+        XCTAssertEqual(list.console?.summary, "小型遊戲 ｜ 35B 已關閉")
+        XCTAssertEqual(list.console?.canLoad, true)
         XCTAssertEqual(DeskApp.hermes.rawValue, "hermes")
         XCTAssertNotNil(DeskText.working(.hermes, status: "working"))
     }

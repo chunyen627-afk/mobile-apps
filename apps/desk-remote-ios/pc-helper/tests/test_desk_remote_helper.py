@@ -1388,7 +1388,10 @@ class HttpTests(FakeEnvironment):
 
     def phone_bridge(self):
         import hermes_phone
-        self.hub.hermes = hermes_phone.Bridge(self.fake.root, {})
+        self.hub.hermes = hermes_phone.Bridge(self.fake.root, {'console': str(self.fake.root)})
+        status = mock.patch.object(hermes_phone, 'probe', return_value=('off',False))
+        self.addCleanup(status.stop)
+        status.start()
         online = mock.patch.object(hermes_phone, 'model_online', return_value=True)
         self.addCleanup(online.stop)
         online.start()
@@ -1432,6 +1435,24 @@ class HttpTests(FakeEnvironment):
             run.assert_called_once()
         with mock.patch.object(self.runner, 'gate', return_value=(423, h.error('locked','locked'))):
             self.assertEqual(423, self.get('/v1/hermes/launch', method='POST', body={})[0])
+
+    def test_hermes_load_only_fresh_unprotected_console(self):
+        bridge = self.phone_bridge()
+        panel = self.fake.root / 'console-state.json'
+        request = self.fake.root / 'console-request.json'
+        def write(mode, age=0, busy=False):
+            panel.write_text(json.dumps(dict(updated=time.time()-age, prepared=True, phone_load=True,
+                                             busy=busy, mode=mode)), encoding='utf8')
+        for mode,age,busy in [('protected',0,False), ('light',60,False), ('daily',0,True)]:
+            write(mode,age,busy)
+            self.assertFalse(bridge.summary()['canLoad'])
+            self.assertEqual(409, bridge.post(['load'], {})[0])
+            self.assertFalse(request.exists())
+        write('light')
+        self.assertEqual(400, bridge.post(['load'], {'action':'mining'})[0])
+        self.assertEqual(200, bridge.post(['load'], {})[0])
+        self.assertEqual('mobile35', json.loads(request.read_bytes())['action'])
+        self.assertEqual(409, bridge.post(['load'], {})[0])
 
     def test_hermes_events_survive_reconnect(self):
         bridge = self.phone_bridge()

@@ -17,6 +17,9 @@ struct DeskSessionListView: View {
     @State private var composing = false
     @State private var launchTried = false
     @State private var launchNote: String?
+    @State private var confirmingLoad = false
+    @State private var submittingLoad = false
+    @State private var loadNote: String?
     /// When the user had last looked before this visit: conversations written since get a dot.
     @State private var seenBefore: String?
     @State private var visited = false
@@ -26,6 +29,24 @@ struct DeskSessionListView: View {
             if let failure {
                 DeskNotice(text: failure, tint: .red)
                     .accessibilityIdentifier("sessions-error")
+            }
+            if app == .hermes, failure == nil, let info = list?.console {
+                Section("本機 AI 控制台") {
+                    DeskConsoleCard(info: info)
+                    if info.phase != "loaded" && info.phase != "working" {
+                        Button {
+                            confirmingLoad = true
+                        } label: {
+                            Label((submittingLoad || info.phase == "loading") ? "正在載入…" : "載入 35B",
+                                  systemImage: "play.circle.fill")
+                        }
+                        .disabled(submittingLoad || !info.canLoad)
+                        .accessibilityIdentifier("hermes-load")
+                        if let loadNote, info.issue == nil {
+                            Text(loadNote).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
             if let launchNote {
                 Label(launchNote, systemImage: "desktopcomputer")
@@ -79,7 +100,13 @@ struct DeskSessionListView: View {
                 openChat(session)
             }
         }
-        .deskForegroundLoop(every: 10, failing: { unreachable }) { await refresh() }
+        .alert("載入本機 35B？", isPresented: $confirmingLoad) {
+            Button("取消", role: .cancel) {}
+            Button("載入 35B") { Task { await loadModel() } }
+        } message: {
+            Text("會使用顯卡和記憶體，可能影響遊戲或設計軟體。原本的挖礦會繼續，沒在挖礦時也不會啟動。")
+        }
+        .deskForegroundLoop(every: app == .hermes ? 5 : 10, failing: { unreachable }) { await refresh() }
         .refreshable { await refresh() }
         .task { await launchIfClosed() }
         .onAppear {
@@ -111,6 +138,22 @@ struct DeskSessionListView: View {
         _ = try? await client.launch(app)
     }
 
+    private func loadModel() async {
+        guard app == .hermes, let client = store.client(pcID), !submittingLoad else { return }
+        submittingLoad = true
+        loadNote = "正在送出要求…"
+        defer { submittingLoad = false }
+        do {
+            let reply = try await client.loadLocalModel()
+            loadNote = reply.message
+            await refresh()
+        } catch let error as HelperFailure {
+            loadNote = DeskText.failure(error)
+        } catch {
+            loadNote = "無法確認是否送達，請重新整理。"
+        }
+    }
+
     private func refresh() async {
         guard let client = store.client(pcID) else {
             failure = "沒有連線密碼"
@@ -118,6 +161,9 @@ struct DeskSessionListView: View {
         }
         do {
             list = try await client.sessions(app)
+            if let info = list?.console, info.phase == "working" || info.phase == "loaded" || info.issue != nil {
+                loadNote = nil
+            }
             failure = nil
             unreachable = false
         } catch {
@@ -339,5 +385,33 @@ fileprivate struct ReadableListWidth: ViewModifier {
         content
             .safeAreaPadding(.horizontal, width > 820 ? (width - 720) / 2 : 0)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+struct DeskConsoleCard: View {
+    let info: DeskConsoleStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(info.mode + (info.busy ? "・切換中" : ""), systemImage: "desktopcomputer")
+                .font(.headline)
+                .accessibilityIdentifier("hermes-console-mode")
+            Label("35B \(info.modelLabel)", systemImage: info.ready ? "checkmark.circle.fill" : "circle.dashed")
+                .foregroundStyle(info.ready ? Color.green : Color.secondary)
+                .accessibilityIdentifier("hermes-model-status")
+            if let mining = info.mining {
+                Text("挖礦　\(mining)")
+            }
+            if let tps = info.tps, info.phase == "loaded" || info.phase == "working" {
+                Text("35B　\(tps)")
+            }
+            if let ram = info.memory {
+                Text("可用 RAM \(ram)" + (info.vram.map { "　VRAM 已用 \($0)" } ?? ""))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.subheadline)
+        .monospacedDigit()
+        .padding(.vertical, 4)
     }
 }

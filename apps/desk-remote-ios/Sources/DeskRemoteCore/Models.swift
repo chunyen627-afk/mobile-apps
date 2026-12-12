@@ -72,6 +72,7 @@ public struct LightReport: Decodable, Equatable, Sendable {
 }
 
 public struct HelperState: Decodable, Equatable, Sendable {
+    public let console: DeskConsoleStatus?
     public struct PC: Decodable, Equatable, Sendable {
         public let name: String
         public let helperVersion: String
@@ -356,6 +357,7 @@ public struct SessionSummary: Decodable, Equatable, Hashable, Identifiable, Send
 }
 
 public struct SessionList: Decodable, Equatable, Sendable {
+    public let console: DeskConsoleStatus?
     public let app: String
     public let sessions: [SessionSummary]
     public let warning: String?
@@ -613,4 +615,34 @@ struct ClipboardRequest: Encodable {
 
 struct OkBody: Decodable, Sendable {
     let ok: Bool
+}
+
+/// The console and model server are independent. Never infer residency from a desktop window.
+public struct DeskConsoleStatus: Decodable, Equatable, Sendable {
+    public let mode: String
+    public let phase: String
+    public let ready: Bool
+    public let busy: Bool
+    public let canLoad: Bool
+    public let issue: String?
+    public let mining: String?
+    public let tps: String?
+    public let memory: String?
+    public let vram: String?
+
+    public var modelLabel: String {
+        switch phase {
+        case "loaded": return "已載入"
+        case "working": return "已載入・執行中"
+        case "loading": return "載入中"
+        case "standby": return "已卸載・提問時自動載回"
+        case "off": return "已關閉"
+        case "unloaded": return "未載入"
+        default: return "狀態不明"
+        }
+    }
+
+    public var summary: String {
+        "\(mode)\(busy ? "・切換中" : "") ｜ 35B \(modelLabel)"
+    }
 }

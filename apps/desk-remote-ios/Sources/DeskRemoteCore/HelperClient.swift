@@ -331,6 +331,10 @@ public struct HelperClient: Sendable {
         try await post(["v1", app.rawValue, "launch"], ActionRequest(force: force ? true : nil))
     }
 
+    public func loadLocalModel() async throws -> ActionStatus {
+        try await post(["v1", "hermes", "load"], ActionRequest())
+    }
+
     // MARK: - Administrator commands
 
     public func elevateList() async throws -> ElevateList {
