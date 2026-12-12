@@ -58,7 +58,8 @@ def panel_state(cfg):
 
 
 def probe(cfg, panel):
-    client = http.client.HTTPConnection('127.0.0.1', cfg['port'], timeout=1.5)
+    # Windows may take ~2 seconds to report a refused local TCP connection.
+    client = http.client.HTTPConnection('127.0.0.1', cfg['port'], timeout=3.5)
     try:
         client.request('GET', '/v1/status')
         reply = client.getresponse()
@@ -131,6 +132,7 @@ class Bridge:
         self.active = self.process = None
         self.health = (0, False)
         self.pending_load = None
+        self.daily_offer = None
         with closing(self.connect()) as con, con:
             con.executescript("""
               CREATE TABLE IF NOT EXISTS chats(
@@ -159,34 +161,46 @@ class Bridge:
     def summary(self):
         panel = panel_state(self.cfg)
         summary = console_summary(self.cfg, panel)
-        summary['canLoad'] = bool(panel.get('phone_load') and panel.get('prepared')
-                                  and panel.get('mode') in MODES and panel['mode'] != 'protected'
-                                  and not summary['busy'] and not self.active
-                                  and summary['phase'] in ('off','standby','unloaded'))
-        if self.pending_load:
-            request, stamp = self.pending_load
-            if panel.get('last_request') == request:
-                if panel.get('error'):
-                    summary['issue'] = '控制台載入失敗，請查看電腦上的紀錄。'
-                elif not summary['busy'] and summary['phase'] in ('loaded','working'):
-                    self.pending_load = None
-            elif time.monotonic()-stamp < 12:
-                summary.update(canLoad=False, busy=True)
+        # Older phone builds must never interpret a daily change as a load-only action.
+        summary['canLoad'] = False
+        running = panel.get('miner_running')
+        mode = panel.get('mode')
+        with self.changed:
+            if self.pending_load:
+                request, stamp = self.pending_load
+                if panel.get('last_request') == request:
+                    if panel.get('error'):
+                        summary['issue'] = '切回日常失敗，請查看電腦上的控制台紀錄。'
+                    elif not summary['busy'] and mode == 'daily' and summary['ready']:
+                        self.pending_load = None
+                elif time.monotonic()-stamp < 12:
+                    summary['busy'] = True
+                else:
+                    summary['issue'] = '控制台尚未回應，請檢查電腦連線。'
+            if (panel.get('phone_daily') is True and panel.get('prepared')
+                    and mode in MODES and mode not in ('daily','protected')
+                    and type(running) is bool and not summary['busy'] and not self.active
+                    and summary['phase'] in ('off','standby','unloaded','loaded')):
+                key = (panel.get('pid'), mode, running)
+                if (not self.daily_offer or self.daily_offer[0]!=key
+                        or self.daily_offer[1] < time.monotonic()):
+                    self.daily_offer = (key, time.monotonic()+60, uuid.uuid4().hex)
+                summary.update(dailyConfirmation=self.daily_offer[2], minerRunning=running)
             else:
-                summary['issue'] = '控制台尚未回應，請檢查電腦連線。'
+                self.daily_offer = None
         return summary
 
-    def load_model(self, body):
-        # No arbitrary action, launch argument or path is accepted from the phone.
-        if body:
-            return fail(400,'載入 35B 不接受額外參數')
+    def return_daily(self, body):
+        if (not isinstance(body,dict) or set(body) != {'confirmation','startMining'}
+                or type(body['startMining']) is not bool or not isinstance(body['confirmation'],str)):
+            return fail(400,'請確認切回日常及本次挖礦狀態')
         with self.changed:
             state = self.summary()
-            if state['phase'] in ('loaded','working'):
-                return 200, dict(id=uuid.uuid4().hex, app='hermes', kind='load',
-                                 state='done', message='35B 已載入')
-            if not state['canLoad']:
-                return fail(409,'控制台未就緒、正在切換或處於保護模式，未變更挖礦。')
+            if (not self.daily_offer or state.get('dailyConfirmation') != body['confirmation']
+                    or body['startMining'] == state.get('minerRunning')):
+                return fail(409,'狀態已變更或確認已過期，請重新整理後再確認。')
+            pid, mode, running = self.daily_offer[0]
+            self.daily_offer = None
             folder = Path(self.cfg['console'])
             ident = uuid.uuid4().hex
             target = folder/'console-request.json'
@@ -194,17 +208,18 @@ class Bridge:
             try:
                 if target.exists():
                     return fail(409,'控制台正在處理其他要求')
-                temp.write_text(json.dumps(dict(id=ident, action='mobile35', at=time.time())),
+                temp.write_text(json.dumps(dict(id=ident, action='mobile_daily', at=time.time(),
+                                                pid=pid, mode=mode, start_mining=not running)),
                                 encoding='utf8')
-                temp.rename(target)  # Windows rename refuses to overwrite a concurrent request.
+                temp.rename(target)  # Windows refuses to overwrite a concurrent request.
             except OSError:
-                return fail(503,'無法送出載入要求，請檢查控制台')
+                return fail(503,'無法送出要求，請檢查控制台')
             finally:
                 temp.unlink(missing_ok=True)
             self.pending_load = (ident,time.monotonic())
             self.health = (0, False)
-            return 200, dict(id=ident, app='hermes', kind='load', state='done',
-                             message='已送出載入要求，等待 35B 就緒。')
+            msg = '正在切回日常，請留意手機上的挖礦授權通知。' if not running else '正在切回日常，保留目前挖礦。'
+            return 200, dict(id=ident, app='hermes', kind='daily', state='done', message=msg)
 
     def decorate(self, state):
         state['console'] = self.summary()
@@ -244,7 +259,7 @@ class Bridge:
         warning = summary.get('issue')
         if summary['mode']=='保護模式':
             warning = '上次異常關機。請先在電腦確認狀態，手機不會解除保護。'
-        elif not summary['ready'] and not summary['canLoad'] and not summary['busy'] and not warning:
+        elif not summary['ready'] and not summary.get('dailyConfirmation') and not summary['busy'] and not warning:
             warning = '35B 尚未就緒。仍可查看先前對話，請確認電腦端控制台。'
         return 200, dict(ok=True, app='hermes', sessions=chats, warning=warning, console=summary)
 
@@ -295,8 +310,8 @@ class Bridge:
                         ('failed' if failed else 'done', text[:200] if failed else '已送出', ident))
 
     def post(self, parts, data):
-        if parts == ['load']:
-            return self.load_model(data)
+        if parts == ['daily']:
+            return self.return_daily(data)
         if parts == ['sessions']:
             kind, chat = 'new', None
         elif len(parts)==3 and parts[0]=='sessions' and parts[2] in ('messages','stop'):
@@ -478,7 +493,16 @@ async def worker():
 class DemoBridge(Bridge):
     """Isolated simulator fixtures, enabled only by the fake desktop helper."""
     def summary(self):
+        if not getattr(self,'demo_daily',False):
+            return dict(mode='小型遊戲',phase='off',ready=False,busy=False,canLoad=False,
+                        minerRunning=True,dailyConfirmation='demo')
         return dict(mode='日常',phase='loaded',ready=True,busy=False,canLoad=False)
+
+    def return_daily(self, body):
+        if body != dict(confirmation='demo',startMining=False):
+            return fail(409,'示範要求無效')
+        self.demo_daily = True
+        return 200, dict(id='demo',app='hermes',kind='daily',state='done',message='已切回日常')
 
     def available(self):
         return True

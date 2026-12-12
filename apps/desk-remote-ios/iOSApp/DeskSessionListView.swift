@@ -17,7 +17,8 @@ struct DeskSessionListView: View {
     @State private var composing = false
     @State private var launchTried = false
     @State private var launchNote: String?
-    @State private var confirmingLoad = false
+    @State private var confirmingDaily = false
+    @State private var dailySnapshot: DeskConsoleStatus?
     @State private var submittingLoad = false
     @State private var loadNote: String?
     /// When the user had last looked before this visit: conversations written since get a dot.
@@ -33,18 +34,18 @@ struct DeskSessionListView: View {
             if app == .hermes, failure == nil, let info = list?.console {
                 Section("本機 AI 控制台") {
                     DeskConsoleCard(info: info)
-                    if info.phase != "loaded" && info.phase != "working" {
+                    if info.canReturnDaily {
                         Button {
-                            confirmingLoad = true
+                            dailySnapshot = info
+                            confirmingDaily = true
                         } label: {
-                            Label((submittingLoad || info.phase == "loading") ? "正在載入…" : "載入 35B",
-                                  systemImage: "play.circle.fill")
+                            Label("切回日常", systemImage: "house.fill")
                         }
-                        .disabled(submittingLoad || !info.canLoad)
-                        .accessibilityIdentifier("hermes-load")
-                        if let loadNote, info.issue == nil {
-                            Text(loadNote).font(.footnote).foregroundStyle(.secondary)
-                        }
+                        .disabled(submittingLoad)
+                        .accessibilityIdentifier("hermes-daily")
+                    }
+                    if let loadNote, info.issue == nil, info.mode != "日常" {
+                        Text(loadNote).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -100,11 +101,15 @@ struct DeskSessionListView: View {
                 openChat(session)
             }
         }
-        .alert("載入本機 35B？", isPresented: $confirmingLoad) {
+        .alert("切回日常模式？", isPresented: $confirmingDaily, presenting: dailySnapshot) { snapshot in
             Button("取消", role: .cancel) {}
-            Button("載入 35B") { Task { await loadModel() } }
-        } message: {
-            Text("會使用顯卡和記憶體，可能影響遊戲或設計軟體。原本的挖礦會繼續，沒在挖礦時也不會啟動。")
+            Button(snapshot.minerRunning == true ? "切回日常" : "啟動挖礦並切回日常") {
+                Task { await returnDaily(snapshot) }
+            }
+        } message: { snapshot in
+            Text(snapshot.minerRunning == true
+                 ? "會載入 35B，保留正在執行的挖礦。可能影響遊戲或設計軟體。"
+                 : "這次會啟動挖礦，再載入 35B。若模型已開啟，會先重載。請留意手機的 elevate 授權通知。")
         }
         .deskForegroundLoop(every: app == .hermes ? 5 : 10, failing: { unreachable }) { await refresh() }
         .refreshable { await refresh() }
@@ -138,13 +143,13 @@ struct DeskSessionListView: View {
         _ = try? await client.launch(app)
     }
 
-    private func loadModel() async {
+    private func returnDaily(_ snapshot: DeskConsoleStatus) async {
         guard app == .hermes, let client = store.client(pcID), !submittingLoad else { return }
         submittingLoad = true
         loadNote = "正在送出要求…"
         defer { submittingLoad = false }
         do {
-            let reply = try await client.loadLocalModel()
+            let reply = try await client.returnToDaily(snapshot)
             loadNote = reply.message
             await refresh()
         } catch let error as HelperFailure {
@@ -161,7 +166,7 @@ struct DeskSessionListView: View {
         }
         do {
             list = try await client.sessions(app)
-            if let info = list?.console, info.phase == "working" || info.phase == "loaded" || info.issue != nil {
+            if let info = list?.console, info.mode == "日常" || info.issue != nil {
                 loadNote = nil
             }
             failure = nil

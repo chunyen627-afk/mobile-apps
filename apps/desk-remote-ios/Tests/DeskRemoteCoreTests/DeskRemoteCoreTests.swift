@@ -446,10 +446,15 @@ final class MetaAndUsageTests: XCTestCase {
             XCTAssertEqual(state.desktopApps.prefix(2).map(\.rawValue), ["claude", "codex"])
         }
         let list = try HelperClient.decode(SessionList.self, status: 200, data: data("""
-        {"app":"hermes","sessions":[],"console":{"mode":"小型遊戲","phase":"off","ready":false,"busy":false,"canLoad":true}}
+        {"app":"hermes","sessions":[],"console":{"mode":"小型遊戲","phase":"off","ready":false,"busy":false,"minerRunning":true,"dailyConfirmation":"demo"}}
         """))
         XCTAssertEqual(list.console?.summary, "小型遊戲 ｜ 35B 已關閉")
-        XCTAssertEqual(list.console?.canLoad, true)
+        XCTAssertEqual(list.console?.canReturnDaily, true)
+        XCTAssertEqual(list.console?.minerRunning, true)
+        let daily = try HelperClient.decode(SessionList.self, status: 200, data: data("""
+        {"app":"hermes","sessions":[],"console":{"mode":"日常","phase":"loaded","ready":true,"busy":false,"minerRunning":true,"dailyConfirmation":"old"}}
+        """))
+        XCTAssertEqual(daily.console?.canReturnDaily, false)
         XCTAssertEqual(DeskApp.hermes.rawValue, "hermes")
         XCTAssertNotNil(DeskText.working(.hermes, status: "working"))
     }

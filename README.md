@@ -1,6 +1,6 @@
 # Mobile Apps
 
-工具箱 build 48 新增家用電腦的控制台模式及 35B 狀態，可從 [Hermes 對話列表](apps/desk-remote-ios/README.md)要求載入模型並維持原有挖礦狀態。[驗證紀錄](apps/toolbox-ios/README.md)。
+工具箱 build 49 顯示電腦模式與 35B 狀態。可從 [Hermes 對話列表](apps/desk-remote-ios/README.md)切回日常，保留執行中的挖礦。若挖礦已關閉，會先要求當次同意。[驗證紀錄](apps/toolbox-ios/README.md)。
 
 工具箱 0.8.0 build 47 可從「桌面遙控」自動開啟已設定的 Hermes 桌面程式，使用本機 35B 進行多輪工作。[使用說明與驗證狀態](apps/toolbox-ios/README.md)。
 

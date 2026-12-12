@@ -623,7 +623,12 @@ public struct DeskConsoleStatus: Decodable, Equatable, Sendable {
     public let phase: String
     public let ready: Bool
     public let busy: Bool
-    public let canLoad: Bool
+    public let dailyConfirmation: String?
+    public let minerRunning: Bool?
+    public var canReturnDaily: Bool {
+        !busy && mode != "日常" && mode != "保護模式" && minerRunning != nil &&
+            dailyConfirmation?.isEmpty == false
+    }
     public let issue: String?
     public let mining: String?
     public let tps: String?

@@ -1,23 +1,9 @@
-# Windows 控制台的手機載入介面
+# Windows 控制台的手機日常模式介面
 
-使用既有配對與小幫手，不新增網路監聽。此目錄的模組放在六模式控制台的 console.py 旁。小幫手只會在控制台狀態新鮮、允許手機載入且使用者明確按下按鈕時送出要求。程式不接受遠端路徑、指令列或其他控制台動作。
+從工具箱 build 49 起，手機只可要求切回日常。使用現有配對連線與鎖定檢查。請將 console_mobile35.py 放在六模式控制台的 console.py 旁。小幫手的私人設定必須指定 console 目錄。
 
-整合步驟如下。
+1. 每次輸出狀態時帶入 phone_daily 為 true，並在最近一次快照提供實際 miner_running 布林值。狀態不明時填 null。保留 pid、mode、prepared、updated、busy、pending_login 與 last_request。
+2. 只在控制台接收待處理檔案的位置處理 mobile_daily。先移除已讀檔案，記錄 last_request，再用 confirm_daily(self, request, miners) 驗證。失敗時寫入 error 並返回。成功時直接交給既有 daily 切換程序，將回傳的布林值傳入 allow_start。不要把它當成一般命令列參數，也不要修改桌面手動確認流程。
+3. 送出的要求綁定這次控制台程序、原模式與礦工狀態。已在挖礦時 allow_start 為 false，礦工突然退出必須拒絕重新啟動。若手機已確認這次要啟動，仍需既有的 elevate 核准。保留忙碌檢查，避免中斷正在進行的對話。手機沒有停止挖礦或離開保護模式的操作。
 
-1. 在 console.py 的 ACTIONS 加入 mobile35，在每次寫入 console-state.json 時加入欄位 phone_load 並設為 true。接收動作時若 pending_login 為真或 mode 為 protected，立即拒絕，保留原開機判定。
-2. 在 Panel.change_mode 的第一個分支處理 mobile35，完成後回傳。不得轉成會啟動挖礦或要求停止挖礦的模式。
-3. 重新開啟控制台。讓小幫手讀取此控制台的目錄。測試載入前後應核對同一礦工 PID 及新增份額，並確認本機模型狀態與實際對話回覆。
-
-\`\`\`python
-if action == 'mobile35':
-    from console_mobile35 import load35
-    def reload_engine():
-        with requests.Session() as client:
-            client.trust_env = False
-            client.post(f'http://127.0.0.1:{PORT}/v1/load', json={}, timeout=180).raise_for_status()
-    load35(self, miners, QWEN, api_status, reload_engine, power_plan)
-    (MINING / 'console-dedicated').unlink(missing_ok=True)
-    return
-\`\`\`
-
-控制台只會在現有服務上載入或建立 35B 模型工作。已在挖礦時進入日常，沒有挖礦時使用 AI 專用。既有的啟動與停止挖礦函式不在這條路徑上。
+驗收時比對同一礦工程序、接受份額及模型回覆。以模擬礦工測試未啟動時的分支，勿為測試自動啟動挖礦。

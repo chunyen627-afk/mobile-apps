@@ -1436,23 +1436,37 @@ class HttpTests(FakeEnvironment):
         with mock.patch.object(self.runner, 'gate', return_value=(423, h.error('locked','locked'))):
             self.assertEqual(423, self.get('/v1/hermes/launch', method='POST', body={})[0])
 
-    def test_hermes_load_only_fresh_unprotected_console(self):
+    def test_hermes_daily_only_fresh_unprotected_console(self):
         bridge = self.phone_bridge()
         panel = self.fake.root / 'console-state.json'
         request = self.fake.root / 'console-request.json'
-        def write(mode, age=0, busy=False):
-            panel.write_text(json.dumps(dict(updated=time.time()-age, prepared=True, phone_load=True,
-                                             busy=busy, mode=mode)), encoding='utf8')
-        for mode,age,busy in [('protected',0,False), ('light',60,False), ('daily',0,True)]:
+        def write(mode, age=0, busy=False, mining=True):
+            panel.write_text(json.dumps(dict(updated=time.time()-age, prepared=True, phone_daily=True,
+                                             pid=77, miner_running=mining, busy=busy, mode=mode)), encoding='utf8')
+        for mode,age,busy in [('protected',0,False), ('light',60,False), ('daily',0,False), ('game',0,True)]:
             write(mode,age,busy)
-            self.assertFalse(bridge.summary()['canLoad'])
-            self.assertEqual(409, bridge.post(['load'], {})[0])
+            self.assertNotIn('dailyConfirmation',bridge.summary())
+            self.assertEqual(409,bridge.post(['daily'],dict(confirmation='old',startMining=True))[0])
             self.assertFalse(request.exists())
-        write('light')
-        self.assertEqual(400, bridge.post(['load'], {'action':'mining'})[0])
-        self.assertEqual(200, bridge.post(['load'], {})[0])
-        self.assertEqual('mobile35', json.loads(request.read_bytes())['action'])
-        self.assertEqual(409, bridge.post(['load'], {})[0])
+        for running in [True,False]:
+            write('light',mining=running)
+            token = bridge.summary()['dailyConfirmation']
+            action = dict(confirmation=token,startMining=not running)
+            self.assertEqual(400,bridge.post(['daily'],dict(action,action='mining'))[0])
+            self.assertEqual(409,bridge.post(['daily'],dict(action,startMining=running))[0])
+            write('game',mining=not running)
+            self.assertEqual(409,bridge.post(['daily'],action)[0])
+            self.assertFalse(request.exists())
+            write('light',mining=running)
+            action.update(confirmation=bridge.summary()['dailyConfirmation'])
+            self.assertEqual(200,bridge.post(['daily'],action)[0])
+            queued=json.loads(request.read_bytes())
+            self.assertEqual(('mobile_daily',not running,'light',77),
+                             (queued['action'],queued['start_mining'],queued['mode'],queued['pid']))
+            request.unlink()
+            bridge.pending_load=None
+            self.assertEqual(409,bridge.post(['daily'],action)[0])
+            self.assertFalse(request.exists())
 
     def test_hermes_events_survive_reconnect(self):
         bridge = self.phone_bridge()

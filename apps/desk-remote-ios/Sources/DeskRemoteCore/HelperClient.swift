@@ -331,8 +331,16 @@ public struct HelperClient: Sendable {
         try await post(["v1", app.rawValue, "launch"], ActionRequest(force: force ? true : nil))
     }
 
-    public func loadLocalModel() async throws -> ActionStatus {
-        try await post(["v1", "hermes", "load"], ActionRequest())
+    private struct DailyRequest: Encodable {
+        let confirmation: String
+        let startMining: Bool
+    }
+
+    public func returnToDaily(_ snapshot: DeskConsoleStatus) async throws -> ActionStatus {
+        guard snapshot.canReturnDaily, let token = snapshot.dailyConfirmation,
+              let running = snapshot.minerRunning else { throw HelperFailure.badResponse }
+        return try await post(["v1", "hermes", "daily"],
+                              body: DailyRequest(confirmation: token, startMining: !running), timeout: 20)
     }
 
     // MARK: - Administrator commands
