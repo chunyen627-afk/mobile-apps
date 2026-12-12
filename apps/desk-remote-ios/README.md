@@ -1,5 +1,11 @@
 # 桌面遙控（desk-remote-ios）
 
+## Windows 小幫手 0.5.104 · Hermes 回覆照片
+
+搭配工具箱 0.8.0 build 51 即可，不需重裝手機版。將小幫手與 hermes_phone.py 一起更新，確認小幫手使用的 Python 可載入 Pillow。開啟對話時，小幫手會在背景讀取回覆的 Markdown 網路圖片，每則最多 6 張。支援 Wikimedia Commons 與程式列出的幾個圖片站，僅從核准的 HTTPS 主機取得預覽。預覽留在電腦的手機對話資料庫，點縮圖放大，點文字開啟原始連結。不支援的來源或無法載入時保留文字連結。原始對話不改寫。
+
+已在 Windows 驗證舊回覆重新整理、新回覆背景補圖、圖片讀回及不同對話間的隔離。小幫手 Hermes 測試 12 項通過。沿用 [build 51 的手機程式](https://github.com/chunyen627-afk/mobile-apps/actions/runs/48980745608)，這次未變更 iOS 程式，實機回覆縮圖待確認。
+
 ## 工具箱 build 51 · Hermes 拍照、相簿與推理
 
 使用支援 hermes-photos 的新版小幫手。請同時部署 desk_remote_helper.py 及 hermes_phone.py，保留原本的配對、私人設定與對話資料庫。手機在新對話表單或聊天頁頂端可選「關閉、低、中、高、最高」。送出時更新該對話並核對 Hermes 回報的強度，其他對話及電腦預設維持原設定。實際推理量由模型引擎決定。

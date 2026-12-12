@@ -1514,6 +1514,26 @@ class HttpTests(FakeEnvironment):
             self.assertTrue(page['reset'])
             self.assertEqual(['hello', 'world'], [e['text'] for e in page['events']])
             self.assertEqual([], bridge.page('a',page['cursor'],page['epoch'],0)[1]['events'])
+            # A preview can arrive after the phone cached the caption and cursor.
+            import hermes_phone
+            link='https://commons.wikimedia.org/wiki/Special:FilePath/Example_(1).jpg'
+            caption=f'![demo]({link})'
+            for bad in ['file:///private.png','https://127.0.0.1/a', 'https://upload.wikimedia.org.evil.test/a',
+                        'https://user@upload.wikimedia.org/a','https://upload.wikimedia.org:9443/a']:
+                self.assertIsNone(hermes_phone.remote_parts(bad))
+            with con:
+                bridge.event(con,'a','assistant',caption)
+            with mock.patch.object(hermes_phone,'download_photo',return_value=b'preview') as download:
+                initial=bridge.page('a',page['cursor'],page['epoch'],0)[1]
+                self.assertEqual(f'[demo]({link})',initial['events'][-1]['text'])
+                updated=bridge.page('a',initial['cursor'],initial['epoch'],3)[1]
+                self.assertTrue(updated['reset'])
+                self.assertEqual(updated['cursor'],initial['cursor'])
+                photo=updated['events'][-1]['images'][0]
+                self.assertEqual(bridge.picture('a',photo),b'preview')
+                self.assertIsNone(bridge.picture('b',photo))
+                self.assertEqual(con.execute("SELECT text FROM events WHERE seq=?",(updated['cursor'],)).fetchone()[0],caption)
+                download.assert_called_once_with(link)
         finally:
             con.close()
 

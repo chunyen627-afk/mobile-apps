@@ -40,6 +40,118 @@ def photos_from(data):
     return photos
 
 
+# Only image markup from replies, never arbitrary links, paths or tool output.
+# Keep network reads separate from the paired HTTP client and its credentials.
+_REMOTE = re.compile(
+    r'!\[(?P<caption>[^\]\n]{0,500})\]\([ \t]*<?(?P<url>https://(?:[^\s<>()]|\([^()\s]*\))+)>?'
+    r'(?:[ \t]+"[^"\n]*")?[ \t]*\)', re.I)
+_IMAGE_HOSTS = frozenset({
+    'commons.wikimedia.org', 'upload.wikimedia.org', 'thumb.wikimedia.org',
+    'images.unsplash.com', 'images.pexels.com', 'cdn.pixabay.com', 'i.imgur.com',
+    'live.staticflickr.com',
+})
+_MAX_DOWNLOAD = 12 * 1024 * 1024
+
+
+def remote_parts(url):
+    from urllib.parse import urlsplit
+    if len(url) > 4096 or any(ord(c) <= 32 for c in url) or '\\' in url:
+        return None
+    try:
+        p = urlsplit(url)
+        if (p.scheme != 'https' or p.hostname not in _IMAGE_HOSTS or p.username is not None
+                or p.port not in (443,None) or not p.path.startswith('/') or p.path.startswith('//')):
+            return None
+        if p.hostname == 'commons.wikimedia.org':
+            # Special:FilePath uses this intermediary before the thumbnail CDN.
+            redirect = p.path == '/w/index.php' and p.query.lower().startswith('title=special:redirect/file/')
+            if not redirect and not p.path.lower().startswith(('/wiki/special:filepath/', '/wiki/special:redirect/file/')):
+                return None
+        return p
+    except ValueError:
+        return None
+
+
+def photo_links(text):
+    urls = []
+    for match in _REMOTE.finditer(text):
+        url = match['url']
+        if url not in urls and remote_parts(url):
+            urls.append(url)
+        if len(urls) == 6:
+            break
+    return urls
+
+
+def download_photo(url):
+    import io
+    import ipaddress
+    import socket
+    from urllib.parse import quote, urljoin
+    from PIL import Image, ImageOps
+
+    end = time.monotonic()+25
+    for _ in range(5):
+        p = remote_parts(url)
+        if p is None:
+            return None
+        # Pin the public address checked on this hop. TLS still verifies the original name.
+        ips = socket.getaddrinfo(p.hostname,443,socket.AF_INET,socket.SOCK_STREAM)
+        ip = ipaddress.ip_address(ips[0][4][0])
+        if not ip.is_global or ip.is_multicast:
+            return None
+        timeout = min(9,end-time.monotonic())
+        if timeout <= 0:
+            return None
+        client = http.client.HTTPSConnection(p.hostname,timeout=timeout)
+        client._create_connection = lambda addr, timeout, source_address: socket.create_connection(
+            (str(ip),443),timeout,source_address)
+        try:
+            path = p.path
+            query = p.query
+            if p.hostname=='commons.wikimedia.org' and not query:
+                query = 'width=1280'
+            target = quote(path,safe="/:%@!$&'()*+,;=-._~")
+            if query:
+                target += '?' + quote(query,safe="/?%:@!$&'()*+,;=-._~")
+            client.request('GET',target,headers={
+                'User-Agent':'DeskRemote/0.8 (https://github.com/chunyen627-afk/mobile-apps; image preview)',
+                'Accept':'image/jpeg,image/png,image/webp,image/gif'})
+            reply = client.getresponse()
+            if reply.status in (301,302,303,307,308) and reply.getheader('Location'):
+                url = urljoin(url,reply.getheader('Location'))
+                continue
+            if (reply.status != 200 or reply.headers.get_content_type() not in
+                    ('image/jpeg','image/png','image/webp','image/gif')
+                    or int(reply.getheader('Content-Length','0'))>_MAX_DOWNLOAD):
+                return None
+            raw = bytearray()
+            while len(raw)<=_MAX_DOWNLOAD and time.monotonic()<end:
+                chunk = reply.read1(65536)
+                if not chunk:
+                    break
+                raw.extend(chunk)
+            else:
+                return None
+        finally:
+            client.close()
+        with Image.open(io.BytesIO(raw),formats=('JPEG','PNG','WEBP','GIF')) as im:
+            if im.width*im.height>32000000:
+                return None
+            im.thumbnail((1600,1600))
+            preview=ImageOps.exif_transpose(im)
+            out = io.BytesIO()
+            if 'A' in preview.getbands() or 'transparency' in preview.info:
+                preview.convert('RGBA').save(out,'PNG')
+            else:
+                preview.convert('RGB').save(out,'JPEG',quality=88)
+            return out.getvalue() if out.tell() <= 6*1024*1024 else None
+
+
+def preview_id(chat,seq,url):
+    return hashlib.sha256(json.dumps([chat,seq,url]).encode()).hexdigest()[:32]
+
+
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 
@@ -157,6 +269,9 @@ class Bridge:
         self.health = (0, False)
         self.pending_load = None
         self.daily_offer = None
+        self.preview_pending = {}
+        self.preview_retry = {}
+        self.preview_running = False
         with closing(self.connect()) as con, con:
             con.executescript("""
               CREATE TABLE IF NOT EXISTS chats(
@@ -299,7 +414,10 @@ class Bridge:
                 return fail(404, '找不到這個手機對話')
             while True:
                 busy = con.execute("SELECT 1 FROM jobs WHERE chat=? AND state='running'", (chat,)).fetchone()
-                version = chat + ('-run' if busy else '-idle')
+                # Include new attachments in the epoch so a phone with the original
+                # caption-only message replaces its cached copy on the next poll.
+                revision = con.execute('SELECT max(rowid) FROM phone_images WHERE chat=?',(chat,)).fetchone()[0]
+                version = chat + ('-run' if busy else '-idle') + '-p' + str(revision or 0)
                 reset = version != epoch
                 rows = con.execute('SELECT * FROM events WHERE chat=? AND seq>? ORDER BY seq DESC LIMIT 301',
                                    (chat, 0 if reset else max(0, after))).fetchall()
@@ -316,10 +434,66 @@ class Bridge:
                                                 (chat,events[0]['seq'],events[-1]['seq'])):
                     if seq in by_seq:
                         by_seq[seq].setdefault('images',[]).append(ident)
+            for event in reversed(events):
+                if event['kind'] != 'assistant' or '![' not in event['text']:
+                    continue
+                links = photo_links(event['text'])
+                ids = event.get('images',[])
+                order = []
+                for url in links:
+                    ident = preview_id(chat,event['seq'],url)
+                    order.append(ident)
+                    if ident not in ids:
+                        self.queue_preview(ident,chat,event['seq'],url)
+                if ids:
+                    event['images'] = [i for i in order if i in ids] + [i for i in ids if i not in order]
+                # The installed app draws attachments and can open ordinary Markdown links.
+                # Keep the source usable if a host declines or cannot serve a preview.
+                event['text'] = _REMOTE.sub(lambda m: '['+(m['caption'] or '開啟原圖')+']('+m['url']+')',event['text'])
             return 200, dict(ok=True, epoch=version, reset=reset or len(rows)>300, earlier=len(rows)>300,
                              meta=dict(effort=meta[0] if meta else None),
                              events=events, cursor=events[-1]['seq'] if events else after,
                              status='working' if busy else 'idle')
+
+    def queue_preview(self, ident, chat, seq, url):
+        # Called with self.changed held. A slow image never delays the message.
+        if (ident in self.preview_pending or len(self.preview_pending)>=12
+                or self.preview_retry.get(ident,0)>time.monotonic()):
+            return
+        self.preview_pending[ident]=(chat,seq,url)
+        if not self.preview_running:
+            self.preview_running=True
+            threading.Thread(target=self.fetch_previews,daemon=True).start()
+
+    def fetch_previews(self):
+        while True:
+            with self.changed:
+                if not self.preview_pending:
+                    self.preview_running=False
+                    return
+                ident=next(iter(self.preview_pending))
+                chat,seq,url=self.preview_pending[ident]
+            ok=False
+            try:
+                raw=download_photo(url)
+                if raw:
+                    with self.changed, closing(self.connect()) as con, con:
+                        con.execute("""INSERT OR IGNORE INTO phone_images(id,chat,seq,image)
+                                       SELECT ?,chat,seq,? FROM events
+                                       WHERE chat=? AND seq=? AND kind='assistant' AND instr(text,?)>0""",
+                                    (ident,raw,chat,seq,url))
+                    ok=True
+            except Exception:
+                # No raw URL, signed query, or message content in logs.
+                pass
+            with self.changed:
+                self.preview_pending.pop(ident,None)
+                if not ok:
+                    if len(self.preview_retry)>=256:
+                        self.preview_retry.pop(next(iter(self.preview_retry)))
+                    self.preview_retry[ident]=time.monotonic()+900
+                self.changed.notify_all()
+            time.sleep(1)
 
     def picture(self, chat, ident):
         with closing(self.connect()) as con:

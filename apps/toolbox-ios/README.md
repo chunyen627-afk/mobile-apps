@@ -1,5 +1,9 @@
 # 工具箱（toolbox-ios）
 
+## build 51 搭配新版 Windows 小幫手
+
+[桌面遙控的電腦端修正](../desk-remote-ios/README.md)可將 Hermes 回覆裡支援的 Markdown 網路圖片顯示為可放大的縮圖。已在 Windows 驗證讀取與補圖，手機沿用原 build 51 安裝檔。本次未另建置，實機顯示待確認。
+
 ## 0.8.0 build 51 · Hermes 推理與看圖
 
 在「桌面遙控 → 電腦 → Hermes・本機 35B」開新對話時可選推理強度。續聊時點頂端的「推理強度」即可選下一則訊息要使用的程度。新舊對話都能按相機或相簿圖示，可搭配文字、語音轉文字或只傳照片。每次最多 4 張。需要搭配[新版小幫手](../desk-remote-ios/README.md)。
