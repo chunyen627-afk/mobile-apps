@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.111'
+VERSION = '0.5.112'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -6829,6 +6829,140 @@ class OpenCVCamera:
         self.capture.release()
 
 
+class CameraProcess:
+    """The webcam read in a child process (0.5.112). On 2026-11-26 and again on 12-14 13:20 the
+    office webcam's driver stopped answering inside OpenCV; a Python thread stuck in a driver call
+    cannot be ended, so CameraFeed could only give up and the camera (and the light watch) stayed
+    blind until the whole helper was restarted (12/14 the user: 「有什麼方法可以防止小幫手當掉可以
+    重開」). The camera now lives in `desk_remote_helper.py --camera-worker`, which the helper can
+    kill: no answer to the open within `open_timeout` seconds, or to a frame within `frame_timeout`,
+    ends that process, and the next request (the phone's, or the light watch's half-minute sample)
+    starts a fresh one. Same interface as OpenCVCamera: grab_jpeg(profile) and close().
+
+    The pipe carries messages of one kind byte and a 4-byte big-endian length: R (opened),
+    F (a JPEG frame), E (an error text, UTF-8). The parent asks for a frame with a line naming the
+    profile ('low' or 'high') and ends the worker with 'quit'."""
+
+    OPEN_TIMEOUT = 15.0
+    FRAME_TIMEOUT = 8.0
+
+    def __init__(self, command, open_timeout=None, frame_timeout=None):
+        import queue
+        import subprocess
+        self.queue = queue.Queue()
+        self.frame_timeout = self.FRAME_TIMEOUT if frame_timeout is None else frame_timeout
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL,
+                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        threading.Thread(target=self._read, name='camera-pipe', daemon=True).start()
+        kind, data = self._next(self.OPEN_TIMEOUT if open_timeout is None else open_timeout)
+        if kind == 'R':
+            return
+        self.kill()
+        if kind == 'timeout':
+            raise RuntimeError('鏡頭沒有回應，已結束鏡頭程式，下次會重開')
+        raise RuntimeError(data.decode('utf-8', 'replace') if kind == 'E' and data else '鏡頭程式結束了')
+
+    def _read(self):
+        pipe = self.process.stdout
+        try:
+            while True:
+                head = pipe.read(5)
+                if len(head) < 5:
+                    break
+                size = int.from_bytes(head[1:], 'big')
+                data = pipe.read(size) if size else b''
+                if len(data) < size:
+                    break
+                self.queue.put((head[:1].decode('ascii', 'replace'), data))
+        except (OSError, ValueError):
+            pass
+        self.queue.put(('gone', b''))
+
+    def _next(self, timeout):
+        import queue
+        try:
+            return self.queue.get(timeout=timeout)
+        except queue.Empty:
+            return 'timeout', None
+
+    def _say(self, line):
+        try:
+            self.process.stdin.write(line.encode('ascii') + b'\n')
+            self.process.stdin.flush()
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def grab_jpeg(self, profile='low'):
+        if not self._say('high' if profile == 'high' else 'low'):
+            return None
+        kind, data = self._next(self.frame_timeout)
+        if kind == 'F' and data:
+            return data
+        if kind == 'timeout':
+            logging.warning('camera process gave no frame in %.0f s: ending it', self.frame_timeout)
+            self.kill()
+        elif kind == 'E':
+            logging.warning('camera process: %s', data.decode('utf-8', 'replace'))
+        return None
+
+    def kill(self):
+        try:
+            self.process.kill()
+            self.process.wait(5)
+        except Exception as exc:  # already gone, or Windows would not end it in 5 s
+            logging.warning('camera process did not end: %s', exc)
+
+    def close(self):
+        if self.process.poll() is not None:
+            return
+        self._say('quit')
+        try:
+            self.process.wait(3)
+        except Exception:
+            self.kill()
+
+
+def camera_worker_command(index, long_side, quality, low_long_side, low_quality, stamp):
+    """The command line of the camera child process: python.exe rather than pythonw.exe (whose
+    standard streams may be missing), with no console window (CREATE_NO_WINDOW)."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == 'pythonw.exe' and (exe.parent / 'python.exe').exists():
+        exe = exe.parent / 'python.exe'
+    return [str(exe), str(Path(__file__).resolve()), '--camera-worker', str(index), str(long_side),
+            str(quality), str(low_long_side), str(low_quality), '1' if stamp else '0']
+
+
+def camera_worker(argv):
+    """`--camera-worker index long_side quality low_long_side low_quality stamp`: the child process
+    of CameraProcess. Opens the webcam, then answers each profile line on stdin with one frame."""
+    out, inp = sys.stdout.buffer, sys.stdin.buffer
+
+    def send(kind, data=b''):
+        out.write(kind + len(data).to_bytes(4, 'big') + data)
+        out.flush()
+    index, long_side, quality, low_long_side, low_quality = (int(value) for value in argv[:5])
+    try:
+        camera = OpenCVCamera(index, long_side, quality, low_long_side, low_quality, stamp=argv[5:6] != ['0'])
+    except Exception as exc:  # no camera, in use, OpenCV missing
+        send(b'E', str(exc).encode('utf-8'))
+        return 1
+    send(b'R')
+    try:
+        for line in inp:
+            profile = line.strip().decode('ascii', 'replace')
+            if profile not in ('low', 'high'):
+                break
+            data = camera.grab_jpeg(profile)
+            send(b'F', data) if data else send(b'E', '鏡頭讀不到畫面'.encode('utf-8'))
+    except (OSError, ValueError):  # the helper went away
+        pass
+    finally:
+        camera.close()
+    return 0
+
+
 def stamp_time(cv2, frame, when):
     """Writes the date and time (0.5.57, the user 11/12: 「WEBCAM畫面上面可以加上日期時間嗎」) in the
     bottom-left corner of `frame` (in place): white on a dark outline, sized to the picture.
@@ -7385,7 +7519,8 @@ def camera_from_config(cfg, names=None):
     low_long_side = int(settings.get('low_long_side', 640))
     low_quality = int(settings.get('low_quality', 50))
     stamp = bool(settings.get('stamp', True))  # the date and time in the corner of every frame (0.5.57)
-    return CameraFeed(lambda: OpenCVCamera(index, long_side, quality, low_long_side, low_quality, stamp=stamp),
+    command = camera_worker_command(index, long_side, quality, low_long_side, low_quality, stamp)
+    return CameraFeed(lambda: CameraProcess(command),  # 0.5.112: a process the helper can kill
                       idle=float(settings.get('idle_seconds', 5)))
 
 
@@ -8416,6 +8551,8 @@ def same_helper(command, config, default_config):
     line = (command or '').replace('/', '\\').lower()
     if 'desk_remote_helper.py' not in line:
         return False
+    if '--camera-worker' in line:  # 0.5.112: a helper's camera process, not a helper (see stop_other_helpers)
+        return False
     if '--config' not in line:
         return Path(config).resolve() == Path(default_config).resolve()
     return str(Path(config).resolve()).lower() in line or str(config).replace('/', '\\').lower() in line
@@ -8433,25 +8570,48 @@ def stop_other_helpers(config):
         done = subprocess.run(
             ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
              "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
-             "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"],
+             "Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress"],
             capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         rows = json.loads(done.stdout or '[]')
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         logging.warning('could not look for other helpers: %s', exc)
         return
-    for row in rows if isinstance(rows, list) else [rows]:
-        pid = row.get('ProcessId') if isinstance(row, dict) else None
+    rows = [row for row in (rows if isinstance(rows, list) else [rows]) if isinstance(row, dict)]
+    stopped = set()
+    for row in rows:
+        pid = row.get('ProcessId')
         if not pid or pid in (os.getpid(), os.getppid()) or not same_helper(row.get('CommandLine'), config, default_config_path()):
             continue
         try:
             os.kill(int(pid), signal.SIGTERM)
+            stopped.add(pid)
             logging.warning('stopped another helper with the same config (pid %s)', pid)
         except OSError as exc:
             logging.warning('could not stop another helper (pid %s): %s', pid, exc)
+    for pid in stale_camera_workers(rows, stopped):
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+            logging.warning('stopped a camera process left by an earlier helper (pid %s)', pid)
+        except OSError as exc:
+            logging.warning('could not stop a camera process (pid %s): %s', pid, exc)
+
+
+def stale_camera_workers(rows, stopped=()):
+    """The camera processes (0.5.112) whose helper is gone or was just stopped: one stuck in the
+    driver would keep the camera from the new helper. `rows` are {ProcessId, ParentProcessId,
+    CommandLine} of the python processes running; a camera process of a helper still running (a
+    test helper, say) is left alone."""
+    running = {row.get('ProcessId') for row in rows}
+    return [row.get('ProcessId') for row in rows
+            if '--camera-worker' in (row.get('CommandLine') or '')
+            and (row.get('ParentProcessId') not in running or row.get('ParentProcessId') in stopped)]
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['--camera-worker']:
+        sys.exit(camera_worker(argv[1:]))
     parser = argparse.ArgumentParser(description='Desk remote helper')
     parser.add_argument('--config', type=Path, default=None)
     parser.add_argument('--fake', type=Path, default=None, help='serve hand-written fixtures (simulator tests)')

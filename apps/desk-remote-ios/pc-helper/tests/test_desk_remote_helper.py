@@ -3636,6 +3636,64 @@ class CameraFeedTests(unittest.TestCase):
         self.assertIsNone(why)
         self.assertEqual(len(devices), 2, 'the camera closed before the retry and was opened again')
 
+    def test_the_camera_process_is_ended_when_it_hangs_and_a_fresh_one_takes_over(self):
+        """0.5.112 (12/14 13:20 the office webcam's driver stopped answering again and the camera was
+        blind until the helper was restarted): the camera lives in a child process. A hung open or a
+        hung frame ends that process, the feed reports it, and the next request starts a new one."""
+        worker = (
+            "import sys, time\n"
+            "mode = sys.argv[1]\n"
+            "out = sys.stdout.buffer\n"
+            "def send(kind, data=b''):\n"
+            "    out.write(kind + len(data).to_bytes(4, 'big') + data); out.flush()\n"
+            "if mode == 'hang-open': time.sleep(60)\n"
+            "if mode == 'refuse': send(b'E', 'in use'.encode()); sys.exit(1)\n"
+            "send(b'R')\n"
+            "n = 0\n"
+            "for line in sys.stdin.buffer:\n"
+            "    if line.strip() not in (b'low', b'high'): break\n"
+            "    n += 1\n"
+            "    if mode == 'hang-frame' and n == 2: time.sleep(60)\n"
+            "    send(b'F', b'\\xff\\xd8\\xff' + str(n).encode())\n")
+
+        def command(mode):
+            return [sys.executable, '-c', worker, mode]
+        good = h.CameraProcess(command('ok'), open_timeout=10, frame_timeout=5)
+        self.assertEqual(frame_number(good.grab_jpeg('low')), 1)
+        self.assertEqual(frame_number(good.grab_jpeg('high')), 2)
+        good.close()
+        self.assertIsNotNone(good.process.poll(), 'the camera process outlived close()')
+        with self.assertRaisesRegex(RuntimeError, 'in use'):
+            h.CameraProcess(command('refuse'), open_timeout=10)
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, '沒有回應'):
+            h.CameraProcess(command('hang-open'), open_timeout=1.0)
+        self.assertLess(time.monotonic() - started, 8, 'a hung open was waited on')
+        hung = h.CameraProcess(command('hang-frame'), open_timeout=10, frame_timeout=1.0)
+        self.assertEqual(frame_number(hung.grab_jpeg()), 1)
+        self.assertIsNone(hung.grab_jpeg(), 'a hung frame was not given up on')
+        self.assertIsNotNone(hung.process.poll(), 'the hung camera process was not ended')
+        modes = iter(['hang-open', 'ok'])
+        feed = h.CameraFeed(lambda: (lambda mode: h.CameraProcess(command(mode), open_timeout=1.0 if mode == 'hang-open' else 10))(next(modes)),
+                            idle=0.3)
+        data, why = feed.frame_bytes(wait=3.0)
+        self.assertIsNone(data)
+        self.assertIn('沒有回應', why)
+        deadline = time.monotonic() + 5              # the failed thread ends right after its answer
+        while feed.thread is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        data, why = feed.frame_bytes(wait=8.0)      # the next request: a fresh process, a picture
+        self.assertIsNone(why)
+        self.assertEqual(frame_number(data), 1)
+        rows = [{'ProcessId': 10, 'ParentProcessId': 1, 'CommandLine': r'pythonw.exe desk_remote_helper.py --config c.json'},
+                {'ProcessId': 11, 'ParentProcessId': 10, 'CommandLine': r'python.exe desk_remote_helper.py --camera-worker 0'},
+                {'ProcessId': 21, 'ParentProcessId': 20, 'CommandLine': r'python.exe desk_remote_helper.py --camera-worker 0'},
+                {'ProcessId': 31, 'ParentProcessId': 30, 'CommandLine': r'python.exe desk_remote_helper.py --camera-worker 0'},
+                {'ProcessId': 30, 'ParentProcessId': 1, 'CommandLine': r'pythonw.exe desk_remote_helper.py --config t.json'}]
+        self.assertEqual(h.stale_camera_workers(rows, stopped={10}), [11, 21], 'orphaned or stopped helpers\' cameras')
+        self.assertFalse(h.same_helper(rows[1]['CommandLine'], r'C:\cfg\config.json', r'C:\cfg\config.json'),
+                         'a camera process was taken for a helper')
+
     def test_a_hung_open_is_given_up_on_and_the_camera_opened_again(self):
         """0.5.103 (11/26 13:06 the office webcam's open never returned, blind for 11 hours): a camera
         thread with no progress for `stuck` seconds is abandoned and a new one opens the camera; the old
@@ -4119,13 +4177,13 @@ class LightWatchTests(unittest.TestCase):
         # Config: on by default, `camera.stamp: false` turns it off.
         feeds = []
 
-        class Cam:
-            def __init__(self, *args, **kwargs):
-                feeds.append(kwargs.get('stamp'))
+        class Cam:  # 0.5.112: the camera is a child process; the stamp setting is its last argument
+            def __init__(self, command, **kwargs):
+                feeds.append(command[-1] == '1')
 
             def close(self):
                 pass
-        with mock.patch.object(h, 'OpenCVCamera', Cam):
+        with mock.patch.object(h, 'CameraProcess', Cam):
             h.camera_from_config({'camera': {}}, names=['cam']).open_device().close()
             h.camera_from_config({'camera': {'stamp': False}}, names=['cam']).open_device().close()
         self.assertEqual(feeds, [True, False])
