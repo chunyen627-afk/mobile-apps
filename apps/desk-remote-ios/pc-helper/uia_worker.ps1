@@ -33,6 +33,8 @@ public static class DeskWin {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder s, int n);
   // Hidden Chromium top-level windows of these processes with this title (closed to the tray).
+  // Claude's main window: "Claude", or from Claude 19.28 "<conversation> \u2014 Claude".
+  public static bool IsClaudeTitle(string t) { return t == "Claude" || t.EndsWith(" \u2014 Claude"); }
   public static System.Collections.Generic.List<IntPtr> HiddenTitled(uint[] pids, string title) {
     var found = new System.Collections.Generic.List<IntPtr>();
     EnumWindows((h, l) => {
@@ -40,7 +42,7 @@ public static class DeskWin {
       if (Array.IndexOf(pids, pid) >= 0 && !IsWindowVisible(h)) {
         var c = new System.Text.StringBuilder(256); GetClassName(h, c, 256);
         var t = new System.Text.StringBuilder(256); GetWindowText(h, t, 256);
-        if (c.ToString() == "Chrome_WidgetWin_1" && t.ToString() == title) found.Add(h);
+        if (c.ToString() == "Chrome_WidgetWin_1" && (t.ToString() == title || (title == "Claude" && IsClaudeTitle(t.ToString())))) found.Add(h);
       }
       return true;
     }, IntPtr.Zero);
@@ -147,11 +149,17 @@ function Fail($code, $message) {
   throw "DESK:$code`:$message"
 }
 
+# Claude 19.28 (2026-12-18) titles its main window with the open conversation, "<title> - Claude"
+# with an em dash; earlier versions just "Claude". Both are the main window.
+function Is-ClaudeTitle($name) {
+  return [DeskWin]::IsClaudeTitle("$name")
+}
+
 function Find-Window($app) {
   foreach ($w in $AE::RootElement.FindAll($Tree::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
     try { $p = Get-Process -Id $w.Current.ProcessId -ErrorAction Stop } catch { continue }
     $path = "$($p.Path)".ToLower()
-    if ($app -eq 'claude' -and $path -like '*\windowsapps\claude_*\claude.exe' -and $w.Current.Name -eq 'Claude') { return $w }
+    if ($app -eq 'claude' -and $path -like '*\windowsapps\claude_*\claude.exe' -and (Is-ClaudeTitle $w.Current.Name)) { return $w }
     if ($app -eq 'codex' -and $p.ProcessName -eq 'ChatGPT') { return $w }
   }
   return $null
