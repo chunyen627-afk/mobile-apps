@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.113'
+VERSION = '0.5.114'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -392,7 +392,10 @@ def ui_model(name, strip):
         return None, None
     rest = name[len(strip):].strip()
     head, _, last = rest.rpartition(' ')
-    if head and (last in EFFORT_LABELS.values() or last == 'Ultracode'):
+    head = head.strip()  # Codex 26.1215 pads the gap: 'GPT-6.3 Astra   Ultra'
+    # 0.5.114: Codex's own words (輕度 極高 Ultra) count too; 'GPT-6.3 Astra   Ultra' read as no effort
+    # (office self-check 12/20 03:00, after the effort was set to Ultra).
+    if head and (last in EFFORT_LABELS.values() or last in CODEX_EFFORT_LABELS.values() or last == 'Ultracode'):
         return head, last
     return rest or None, None
 

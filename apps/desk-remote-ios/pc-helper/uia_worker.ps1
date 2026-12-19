@@ -2121,9 +2121,14 @@ function Run-Command($c) {
     }
     'invoke_title' {
       # The sidebar entry: "<title>" or "<title> <note>", but not "<title> <suffix of its menu>".
+      # Claude 19.39 (2026-12-19) made the entry a hyperlink ("<title> <where it runs>") instead of
+      # a button; both are looked for.
       $w = Need-Window $c.app
       $hits = @()
-      foreach ($b in $w.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button)))) {
+      $entry = New-Object System.Windows.Automation.OrCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button)),
+        (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Hyperlink)))
+      foreach ($b in $w.FindAll($Tree::Descendants, $entry)) {
         $n = $b.Current.Name
         if ($n -eq $c.title -or ($n.StartsWith($c.title + ' ') -and -not ($n.Substring($c.title.Length + 1) -match $s.menu_suffix))) { $hits += $b }
       }
