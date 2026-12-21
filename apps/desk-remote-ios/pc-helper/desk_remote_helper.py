@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.115'
+VERSION = '0.5.116'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -391,12 +391,15 @@ def ui_model(name, strip):
     if not name or strip is None or not name.startswith(strip):
         return None, None
     rest = name[len(strip):].strip()
-    head, _, last = rest.rpartition(' ')
-    head = head.strip()  # Codex 26.1215 pads the gap: 'GPT-6.3 Astra   Ultra'
-    # 0.5.114: Codex's own words (輕度 極高 Ultra) count too; 'GPT-6.3 Astra   Ultra' read as no effort
-    # (office self-check 12/20 03:00, after the effort was set to Ultra).
-    if head and (last in EFFORT_LABELS.values() or last in CODEX_EFFORT_LABELS.values() or last == 'Ultracode'):
-        return head, last
+    # 0.5.114: Codex's own words (輕度 極高 Ultra) count too, and Codex 26.1215 pads the gap
+    # ('GPT-6.3 Astra   Ultra'). 0.5.116: Claude 19.39 follows the effort with its note
+    # ('模型：Opus 5.5 最高 使用量達 3.5× 以上', office self-check 12/22 03:30), so the effort is the
+    # first effort word after the model's name, not the last word.
+    labels = set(EFFORT_LABELS.values()) | set(CODEX_EFFORT_LABELS.values()) | {'Ultracode'}
+    words = rest.split()
+    for i in range(1, len(words)):
+        if words[i] in labels:
+            return ' '.join(words[:i]), words[i]
     return rest or None, None
 
 

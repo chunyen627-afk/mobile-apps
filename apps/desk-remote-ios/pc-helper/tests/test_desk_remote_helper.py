@@ -1585,6 +1585,7 @@ class MetaTests(FakeEnvironment):
         self.assertEqual(h.ui_model('GPT-6.1 Sol 高', ''), ('GPT-6.1 Sol', '高'))
         self.assertEqual(h.ui_model('GPT-6.3 Astra   Ultra', ''), ('GPT-6.3 Astra', 'Ultra'))  # 0.5.114
         self.assertEqual(h.ui_model('GPT-6.3 Astra 輕度', ''), ('GPT-6.3 Astra', '輕度'))
+        self.assertEqual(h.ui_model('模型：Opus 5.5 最高 使用量達 3.5× 以上', '模型：'), ('Opus 5.5', '最高'))  # 0.5.116
         self.assertEqual(h.ui_model('GPT-6.1 Sol 高', None), (None, None))
         self.assertEqual(h.ui_usage('使用量：每週 · 所有模型：46% 週日上午11:00 重設', '使用量：'),
                          {'label': '每週 · 所有模型', 'percent': 46, 'resetsText': '週日上午11:00 重設'})
