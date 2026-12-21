@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.114'
+VERSION = '0.5.115'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -7278,6 +7278,11 @@ class LightWatch:
         logging.info('light %s: %s, now %s', self.name, text, 'on' if self.on else 'off')
         if self.notify is None:
             return
+        if not self.is_news('on' if self.on else 'off'):
+            # 0.5.115 (the user 12/21: 「只有亮變暗 暗變亮 才可以發LINE」): a gap with the light as last told
+            # (12/21 12:59–13:05, lit since 08:45) is logged, not sent.
+            logging.info('light %s: still %s as last told; the gap is not sent', self.name, 'on' if self.on else 'off')
+            return
         state = '亮' if self.on else '暗'
         try:
             self.notify(f'{self.pc_name}：{self.name}監看中斷', f'{text}，現在{state}（{datetime.fromtimestamp(now):%H:%M} 亮度 {level:.0f}）',
@@ -7340,16 +7345,25 @@ class LightWatch:
         parts = rows[-1].split(',')
         return parts[2] if len(parts) >= 3 and parts[0] == date else None
 
-    def last_told(self, date):
-        """The state ('on'/'off') last sent today: the log's last row from `date` that went out
-        as a notification. A dark start ('off' with note 'start') is logged but never sent."""
+    def last_told(self, date=None):
+        """The state ('on'/'off') last sent on `date` (YYYY-MM-DD), or on any day when None: the
+        log's last such row that went out as a notification. A dark start ('off' with note 'start')
+        is logged but not sent."""
         try:
             rows = [l.split(',') for l in self.log_path.read_text(encoding='utf-8').splitlines()
                     if l and not l.startswith('date,')]
         except OSError:
             return None
-        told = [r[2] for r in rows if len(r) >= 3 and r[0] == date and not (r[2] == 'off' and len(r) > 4 and r[4] == 'start')]
+        told = [r[2] for r in rows if len(r) >= 3 and (date is None or r[0] == date)
+                and not (r[2] == 'off' and len(r) > 4 and r[4] == 'start')]
         return told[-1] if told else None
+
+    def is_news(self, state):
+        """Whether `state` ('on'/'off') differs from the last one sent (any day). Only a change,
+        dark to lit or lit to dark, goes out (the user 12/21: 「只有亮變暗 暗變亮 才可以發LINE」);
+        with nothing sent yet, only a lit light is news."""
+        told = self.last_told()
+        return state == 'on' if told is None else told != state
 
     def record(self, when, on, level, first=False):
         stamp = datetime.fromtimestamp(when)
@@ -7366,6 +7380,9 @@ class LightWatch:
                 if self.outage is not None:
                     self.report_outage(when, level)
                 return
+        news = self.is_news('on' if on else 'off')
+        if first and not on and news:
+            first = False  # dark at start after a lit message (left on overnight): sent, so logged as told
         line = f"{stamp:%Y-%m-%d},{stamp:%H:%M:%S},{'on' if on else 'off'},{level:.1f}"
         if first:
             line += ',start'
@@ -7382,7 +7399,9 @@ class LightWatch:
         if self.outage is not None:
             extra, self.outage = '；' + self.outage_text(), None
             logging.info('light %s: %s', self.name, extra[1:])
-        if self.notify is not None and (on or not first or extra):
+        if self.notify is not None and not news:
+            logging.info('light %s: %s as last told; not sent', self.name, 'on' if on else 'off')
+        elif self.notify is not None:
             title = f'{self.pc_name}：{self.name}' + ('亮了' if on else '暗了') + ('（小幫手啟動時已亮）' if first and on else '')
             try:
                 self.notify(title, f'{stamp:%H:%M} 亮度 {level:.0f}{extra}', tags=['bulb'], picture=self.picture, picture_name='light.jpg',

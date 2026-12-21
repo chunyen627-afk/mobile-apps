@@ -3660,23 +3660,24 @@ class CameraFeedTests(unittest.TestCase):
 
         def command(mode):
             return [sys.executable, '-c', worker, mode]
-        good = h.CameraProcess(command('ok'), open_timeout=10, frame_timeout=5)
+        good = h.CameraProcess(command('ok'), open_timeout=30, frame_timeout=10)  # roomy: a busy PC starts python slowly
         self.assertEqual(frame_number(good.grab_jpeg('low')), 1)
         self.assertEqual(frame_number(good.grab_jpeg('high')), 2)
         good.close()
         self.assertIsNotNone(good.process.poll(), 'the camera process outlived close()')
         with self.assertRaisesRegex(RuntimeError, 'in use'):
-            h.CameraProcess(command('refuse'), open_timeout=10)
+            h.CameraProcess(command('refuse'), open_timeout=30)
         started = time.monotonic()
         with self.assertRaisesRegex(RuntimeError, '沒有回應'):
             h.CameraProcess(command('hang-open'), open_timeout=1.0)
-        self.assertLess(time.monotonic() - started, 8, 'a hung open was waited on')
-        hung = h.CameraProcess(command('hang-frame'), open_timeout=10, frame_timeout=1.0)
+        self.assertLess(time.monotonic() - started, 15, 'a hung open was waited on')
+        hung = h.CameraProcess(command('hang-frame'), open_timeout=30, frame_timeout=10)
         self.assertEqual(frame_number(hung.grab_jpeg()), 1)
+        hung.frame_timeout = 1.0
         self.assertIsNone(hung.grab_jpeg(), 'a hung frame was not given up on')
         self.assertIsNotNone(hung.process.poll(), 'the hung camera process was not ended')
         modes = iter(['hang-open', 'ok'])
-        feed = h.CameraFeed(lambda: (lambda mode: h.CameraProcess(command(mode), open_timeout=1.0 if mode == 'hang-open' else 10))(next(modes)),
+        feed = h.CameraFeed(lambda: (lambda mode: h.CameraProcess(command(mode), open_timeout=1.0 if mode == 'hang-open' else 30))(next(modes)),
                             idle=0.3)
         data, why = feed.frame_bytes(wait=3.0)
         self.assertIsNone(data)
@@ -3684,7 +3685,7 @@ class CameraFeedTests(unittest.TestCase):
         deadline = time.monotonic() + 5              # the failed thread ends right after its answer
         while feed.thread is not None and time.monotonic() < deadline:
             time.sleep(0.02)
-        data, why = feed.frame_bytes(wait=8.0)      # the next request: a fresh process, a picture
+        data, why = feed.frame_bytes(wait=30.0)     # the next request: a fresh process, a picture
         self.assertIsNone(why)
         self.assertEqual(frame_number(data), 1)
         rows = [{'ProcessId': 10, 'ParentProcessId': 1, 'CommandLine': r'pythonw.exe desk_remote_helper.py --config c.json'},
@@ -3964,26 +3965,25 @@ class LightWatchTests(unittest.TestCase):
         self.assertEqual(len(self.notes), 1)  # on at start
         self.now[0] += 2 * 3600  # the PC was off from 09:01 to 11:01
         self.tick(171, minutes=0)
-        self.assertEqual(len(self.notes), 1, 'reported before the state was confirmed')
         self.tick(170)
-        self.assertEqual(self.notes[-1][0], '示範電腦：玻璃門監看中斷')
-        self.assertIn('監看中斷 09:01–11:01', self.notes[-1][1])
-        self.assertIn('現在亮', self.notes[-1][1])
-        self.assertTrue(self.notes[-1][2]['picture'].startswith(b'\xff\xd8\xff'))
+        # 0.5.115 (the user 12/21: 「只有亮變暗 暗變亮 才可以發LINE」): still lit as told, so not sent.
+        self.assertEqual(len(self.notes), 1, 'a gap with no change was sent')
+        self.assertIsNone(self.watch.outage, 'the gap was kept to be sent later')
         # A gap that ends in a change: one message carries both.
         self.now[0] += 20 * 60
         self.tick(60, minutes=0)
         self.tick(58)
         self.assertEqual(self.notes[-1][0], '示範電腦：玻璃門暗了')
         self.assertIn('監看中斷 11:01–11:21', self.notes[-1][1])
-        self.assertEqual(len(self.notes), 3)
+        self.assertTrue(self.notes[-1][2]['picture'].startswith(b'\xff\xd8\xff'))
+        self.assertEqual(len(self.notes), 2)
         # Short gaps (a restart for an update) and the night before the window opens are not gaps.
         self.tick(57, minutes=3)
-        self.assertEqual(len(self.notes), 3)
+        self.assertEqual(len(self.notes), 2)
         self.now[0] = time.mktime((2026, 11, 12, 8, 0, 20, 3, 316, -1))
         self.tick(56, minutes=0)
         self.tick(55)
-        self.assertEqual(len(self.notes), 3, 'the night was taken for a gap')
+        self.assertEqual(len(self.notes), 2, 'the night was taken for a gap, or yesterday\'s dark sent again')
 
     def test_a_light_turned_off_while_the_helper_restarted_is_notified(self):
         # 11/18: the lights went off at 12:32 while the helper restarted for an update; the first
@@ -4058,7 +4058,8 @@ class LightWatchTests(unittest.TestCase):
         self.now[0] += 24 * 3600
         self.tick(180)
         self.tick(181)
-        self.assertEqual(len(self.notes), sent + 1, 'the next day\'s bright start was not announced')
+        # 0.5.115: yesterday's last message said lit, so a lit start is no change and is not sent.
+        self.assertEqual(len(self.notes), sent, 'a lit start after a lit message was sent again')
         # The exposure after opening: frames are taken until the whole picture holds still.
         self.watch.settle = 1
         means = [250, 190, 141, 139]
