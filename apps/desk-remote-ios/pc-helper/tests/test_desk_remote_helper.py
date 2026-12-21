@@ -322,7 +322,7 @@ class CodexQuestionTests(FakeEnvironment):
             def inspect(self, app):
                 return {'ok': True, 'window': True, 'docs': [doc]}
 
-            def cards_on_screen(self, app, page, texts):
+            def cards_on_screen(self, app, page, texts, exact=False):
                 screen['asked'].append((page, list(texts)))
                 if screen.get('blank'):
                     return None   # the page not drawn: no card and no message box
@@ -361,6 +361,14 @@ class CodexQuestionTests(FakeEnvironment):
             again = h.Transcript(transcript.path, h.CodexParser)
             again.refresh()
             self.assertIsNone(again.parser.question)
+            self.assertIn('call_usb', again.parser.dropped_cards, 'kept, should the PC show it again')
+            # Shown on the PC again (office 12/22: dropped while not drawn, back as the first of two
+            # paged cards), it comes back to the phone and leaves the file.
+            screen['cards'] = ['USB 偵錯授權允許了嗎？']
+            now[0] += 25
+            watcher.check_card_on_screen('codex', {'window': True, 'docs': [doc]})
+            self.assertEqual(transcript.parser.question['questionId'], 'call_usb')
+            self.assertNotIn('call_usb', h.load_dropped_cards(h.CodexParser.DROPPED_FILE))
 
     def test_a_card_from_before_the_last_3_mb_is_still_found(self):
         """The first read starts 3 MB from the end; a card asked before that is still up (home PC

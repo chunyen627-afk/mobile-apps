@@ -54,6 +54,8 @@
     "submit_next": "下一步",
     "skip": "略過",
     "question_card": "問題",
+    "question_prev": "上一題",
+    "question_next": "下一題",
     "queue_prefix": "預覽佇列中的第",
     "queue_sep": "：",
     "queue_title": "Codex 排隊中的訊息",

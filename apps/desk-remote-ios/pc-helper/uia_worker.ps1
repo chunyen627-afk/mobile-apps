@@ -941,21 +941,75 @@ function Answer-Questions($w, $page, $s, $questions) {
 # Codex's question panel above the composer ("question_card" heading, a dismiss button, the title,
 # one RadioButton per option or a box for words, skip and send): the container around the title's
 # text that holds the send button. (The group's own name is empty when the card has no options.)
-function Find-CodexCard($scope, $s, $question) {
-  $prefix = ($question -replace '\s', '')
-  $prefix = $prefix.Substring(0, [Math]::Min(15, $prefix.Length))
+# The card is found from its own skip button or heading, never from the question's text: Codex
+# also writes the question as a message in the conversation, and climbing from that copy reached
+# the whole conversation, whose radio buttons were another card's (office 12/22: "option not on
+# screen" for the second of two paged cards).
+function Codex-CardBox($scope, $s) {
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-  $texts = $scope.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Text)))
-  foreach ($t in $texts) {
-    if (-not ($t.Current.Name -replace '\s', '').StartsWith($prefix)) { continue }
-    $box = $t
+  $anchors = @()
+  if ($s.skip) { $anchors += @($scope.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.AndCondition(
+    (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button)),
+    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $s.skip)))))) }
+  if ($s.question_card) { $anchors += @($scope.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.AndCondition(
+    (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Text)),
+    (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $s.question_card)))))) }
+  foreach ($a in $anchors) {
+    $box = $a
     for ($i = 0; $i -lt 8; $i++) {
       $box = $walker.GetParent($box)
       if (-not $box) { break }
-      if (Find-ByName $box $CT::Button $s.submit) { return $box }
       # Several cards waiting are paged ("1 of 2", home PC 11/19): each but the last has
       # submit_next instead of the send button.
-      if ($s.submit_next -and (Find-ByName $box $CT::Button $s.submit_next)) { return $box }
+      $send = (Find-ByName $box $CT::Button $s.submit)
+      if (-not $send -and $s.submit_next) { $send = Find-ByName $box $CT::Button $s.submit_next }
+      if (-not $send) { continue }
+      if ($s.question_card -and -not (Find-ByName $box $CT::Text $s.question_card)) { continue }
+      return $box
+    }
+  }
+  return $null
+}
+
+# The card, when the page it shows asks this question.
+function Find-CodexCard($scope, $s, $question) {
+  $prefix = ($question -replace '\s', '')
+  $prefix = $prefix.Substring(0, [Math]::Min(15, $prefix.Length))
+  $box = Codex-CardBox $scope $s
+  if (-not $box) { return $null }
+  $texts = $box.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Text)))
+  foreach ($t in $texts) {
+    if (($t.Current.Name -replace '\s', '').StartsWith($prefix)) { return $box }
+  }
+  return $null
+}
+
+# Whether the card has other pages (its previous or next question button can be pressed).
+function Codex-CardPaged($box, $s) {
+  foreach ($name in @($s.question_prev, $s.question_next)) {
+    if (-not $name) { continue }
+    $b = Find-ByName $box $CT::Button $name
+    if ($b -and $b.Current.IsEnabled) { return $true }
+  }
+  return $false
+}
+
+# The card turned to the page asking this question: the previous pages first, then the next
+# ones. Only turns pages; answers nothing.
+function Find-CodexCardPaged($scope, $s, $question) {
+  $card = Find-CodexCard $scope $s $question
+  if ($card) { return $card }
+  foreach ($name in @($s.question_prev, $s.question_next)) {
+    if (-not $name) { continue }
+    for ($i = 0; $i -lt 8; $i++) {
+      $box = Codex-CardBox $scope $s
+      if (-not $box) { return $null }
+      $b = Find-ByName $box $CT::Button $name
+      if (-not $b -or -not $b.Current.IsEnabled) { break }
+      if (-not (Invoke-Element $b)) { break }
+      Start-Sleep -Milliseconds 300
+      $card = Find-CodexCard $scope $s $question
+      if ($card) { return $card }
     }
   }
   return $null
@@ -1004,6 +1058,7 @@ function Answer-CodexQuestions($w, $page, $s, $questions) {
         if (-not $card) { $card = Find-CodexCard $w $s $q.question }
         if (-not $card) { Start-Sleep -Milliseconds 250 }
       }
+      if (-not $card) { $card = Find-CodexCardPaged $page $s $q.question }
       if (-not $card) { Fail 'question-changed' 'the question is not on screen' }
       $labels = @(@($q.labels) | Where-Object { $_ })
       if ($labels.Count -gt 1) { Fail 'not-supported' 'one option per question' }
@@ -2257,9 +2312,13 @@ function Run-Command($c) {
       $page = Need-Doc $w $c.doc
       $found = @()
       foreach ($q in @($c.questions)) { $found += [bool](Find-CodexCard $page $s $q) }
+      # A card with other pages may ask one on a page not shown: only turning the pages would
+      # tell (office 12/22: the phone's card was the second page).
+      $box = Codex-CardBox $page $s
+      $paged = [bool]($box -and (Codex-CardPaged $box $s))
       # The message box shows the page is drawn: no card and no box is no answer.
       $edit = [bool](Find-ByName $w $CT::Edit $s.edit)
-      return @{ ok = $true; found = $found; edit = $edit }
+      return @{ ok = $true; found = $found; paged = $paged; edit = $edit }
     }
     'skip_question' {
       # Codex's card has its own skip button, one question at a time (live 11/22: previous, next,
@@ -2274,6 +2333,7 @@ function Run-Command($c) {
           $card = Find-CodexCard $page $s $q
           if (-not $card) { Start-Sleep -Milliseconds 250 }
         }
+        if (-not $card) { $card = Find-CodexCardPaged $page $s $q }
         if (-not $card) { continue }  # skipping an earlier question may have ended the card
         $skip = Find-ByName $card $CT::Button $s.skip
         if (-not $skip) { Fail 'not-found' "no '$($s.skip)' button on the card" }

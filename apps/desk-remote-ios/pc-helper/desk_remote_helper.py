@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.116'
+VERSION = '0.5.117'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -925,13 +925,16 @@ def load_dropped_cards(path):
     return {k: v for k, v in data.items() if isinstance(v, (int, float))} if isinstance(data, dict) else {}
 
 
-def save_dropped_card(path, question_id):
+def save_dropped_card(path, question_id, dropped=True):
     if not path:
         return
     with DROPPED_CARDS_LOCK:
         now = time.time()
         seen = {k: v for k, v in load_dropped_cards(path).items() if now - v < DROPPED_CARDS_KEEP}
-        seen[question_id] = now
+        if dropped:
+            seen[question_id] = now
+        else:
+            seen.pop(question_id, None)
         try:
             Path(path).write_text(json.dumps(seen), encoding='utf-8')
         except OSError:
@@ -957,6 +960,8 @@ class CodexParser:
         self.asked = {}       # questionId -> when it was asked (epoch seconds)
         # Cards gone from the PC; kept in DROPPED_FILE so a restart does not bring them back.
         self.dropped = set(load_dropped_cards(self.DROPPED_FILE))
+        # The dropped cards themselves, kept to bring one back if the PC shows it again.
+        self.dropped_cards = {}
         self.model = self.effort = self.mode = None
         self.turn_ts = None  # when the last turn_context (model, effort, mode) was written
         self.context = self.window = None
@@ -994,9 +999,12 @@ class CodexParser:
         return None
 
     def add_question(self, question, ts=None):
+        if question and question['questionId'] in self.dropped:
+            self.dropped_cards.setdefault(question['questionId'], question)
         if question and question['questionId'] not in self.dropped \
                 and all(q['questionId'] != question['questionId'] for q in self.pending):
             self.pending.append(question)
+        if question and question['questionId'] not in self.asked:
             try:
                 self.asked[question['questionId']] = datetime.fromisoformat(str(ts).replace('Z', '+00:00')).timestamp()
             except ValueError:
@@ -1005,8 +1013,23 @@ class CodexParser:
     def drop_question(self, question_id):
         """A card the PC no longer shows (closed with 解除, found when an answer looked for it)."""
         self.dropped.add(question_id)
+        for q in self.pending:
+            if q['questionId'] == question_id:
+                self.dropped_cards[question_id] = q
         self.pending = [q for q in self.pending if q['questionId'] != question_id]
         save_dropped_card(self.DROPPED_FILE, question_id)
+
+    def undrop_question(self, question_id):
+        """A dropped card the PC shows again (office 12/22: dropped at 06:10 while not drawn, it
+        came back as the first of two paged cards, and the second, on the phone, could not be
+        answered before it): back in its place, oldest first."""
+        card = self.dropped_cards.pop(question_id, None)
+        self.dropped.discard(question_id)
+        save_dropped_card(self.DROPPED_FILE, question_id, dropped=False)
+        if card is None or any(q['questionId'] == question_id for q in self.pending):
+            return
+        self.pending.append(card)
+        self.pending.sort(key=lambda q: self.asked.get(q['questionId'], 0))
 
     def feed(self, obj):
         kind = obj.get('type')
@@ -1084,6 +1107,9 @@ class CodexParser:
         # answered by typing, skipped or is gone.
         last = max((i for i, q in enumerate(self.pending) if q['questionId'] in done), default=-1)
         self.pending = [q for i, q in enumerate(self.pending) if i > last and q['questionId'] not in done]
+        newest = max((self.asked.get(i, 0) for i in done), default=0)
+        self.dropped_cards = {i: q for i, q in self.dropped_cards.items()
+                              if i not in done and self.asked.get(i, 0) > newest}
         chosen = '、'.join(answer for _, answer in answers if answer.strip())
         return [{'kind': 'status', 'text': f'已回答選項題：{chosen}' if chosen else '已回答選項題', 'ts': ts}]
 
@@ -3507,11 +3533,14 @@ class WindowsDriver:
         texts = [q['question'] for q in question['questions'] if q.get('question')]
         return self.ask(app, cmd='skip_question', doc=doc, questions=texts).get('how')
 
-    def cards_on_screen(self, app, doc, texts):
+    def cards_on_screen(self, app, doc, texts, exact=False):
         """[bool] per question text: is a Codex card asking it on the page `doc`; None when the
-        page is not drawn (no message box either). Reads only."""
+        page is not drawn (no message box either). Reads only. A card with other pages counts as
+        asking every text (only turning its pages would tell), unless `exact`."""
         answer = self.ask(app, cmd='cards_on_screen', doc=doc, questions=list(texts))
-        found = list(answer.get('found') or [])
+        found = [bool(f) for f in (answer.get('found') or [])]
+        if answer.get('paged') and not exact:
+            found = [True] * len(found)
         return found if any(found) or answer.get('edit') else None
 
     def set_model(self, app, doc, label):
@@ -3810,16 +3839,37 @@ class UiWatcher:
         for session_id, transcript in transcripts:
             with transcript.lock:
                 parser = transcript.parser
-                shown = getattr(parser, 'question', None)
-                if not shown or not hasattr(parser, 'drop_question'):
+                if not hasattr(parser, 'drop_question'):
                     continue
-                asked = parser.asked.get(shown['questionId'])
-                ids = [q['questionId'] for q in parser.pending]
-                cards = parser.pending[:ids.index(shown['questionId']) + 1] if shown['questionId'] in ids else [shown]
-            if asked is not None and now - asked < self.CARD_LOOK_AFTER:
+                shown = getattr(parser, 'question', None)
+                # Dropped cards the PC shows again come back (office 12/22).
+                back = [(qid, card) for qid, card in getattr(parser, 'dropped_cards', {}).items()
+                        if now - parser.asked.get(qid, now) <= parser.CARD_MAX_AGE
+                        and any(q.get('question') for q in card['questions'])]
+                if shown:
+                    asked = parser.asked.get(shown['questionId'])
+                    ids = [q['questionId'] for q in parser.pending]
+                    cards = parser.pending[:ids.index(shown['questionId']) + 1] if shown['questionId'] in ids else [shown]
+            if not shown and not back:
                 continue
             info = self.hub.info(app, session_id)
             if not info or info.get('doc') != docs[0]:
+                continue
+            if back:
+                self.card_look_at = now
+                texts = [next(q['question'] for q in card['questions'] if q.get('question')) for _, card in back]
+                try:
+                    found = self.driver.cards_on_screen(app, docs[0], texts, exact=True)
+                except ActionError:
+                    return
+                if found and any(found):
+                    with transcript.lock:
+                        for (qid, _), text, seen in zip(back, texts, found):
+                            if seen:
+                                transcript.parser.undrop_question(qid)
+                                logging.info('codex card back on the PC: %s', text[:60])
+                    return
+            if not shown or (asked is not None and now - asked < self.CARD_LOOK_AFTER):
                 continue
             texts = [q['question'] for card in cards for q in card['questions'] if q.get('question')]
             if not texts:
