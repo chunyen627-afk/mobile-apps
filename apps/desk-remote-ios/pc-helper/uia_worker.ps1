@@ -772,9 +772,37 @@ function Find-QuestionCard($scope, $question) {
   return $null
 }
 
+# The controls an option can be: a toggle button, or a check box / radio button (Claude 19.39's
+# multiple-choice card, office 12/22: "option not on screen" with every label right).
+# Toggle buttons when the card has any (a single choice, which may also hold hidden inputs of
+# the same names), otherwise its check boxes and radio buttons.
+function Option-Controls($card) {
+  $buttons = @($card.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button))) |
+    Where-Object { $null -ne (Is-On $_) })
+  if ($buttons.Count) { return $buttons }
+  $cond = New-Object System.Windows.Automation.OrCondition(
+    (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::CheckBox)),
+    (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::RadioButton)))
+  return @($card.FindAll($Tree::Descendants, $cond))
+}
+
+# What the card holds, for the log when an option is not found.
+function Card-Names($card) {
+  $names = @()
+  try {
+    foreach ($e in $card.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+      $c = $e.Current
+      if (-not $c.Name) { continue }
+      $names += (($c.ControlType.ProgrammaticName -replace 'ControlType\.', '') + ':' + $c.Name)
+    }
+  } catch { return '' }   # the card left the page
+  $text = $names -join ' | '
+  return $text.Substring(0, [Math]::Min(600, $text.Length))
+}
+
 # An option button is named "<label> <description>" or just "<label>".
 function Find-Option($card, $label) {
-  $buttons = $card.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button)))
+  $buttons = Option-Controls $card
   foreach ($b in $buttons) {
     $n = $b.Current.Name
     if ($n -eq $label -or $n.StartsWith("$label ")) { return $b }
@@ -824,7 +852,7 @@ function Set-On($w, $button) { return Set-Toggle $w $button $true }
 
 # The option buttons of a card (every toggle except "other").
 function Card-Options($card, $s) {
-  $buttons = $card.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button)))
+  $buttons = Option-Controls $card
   return @($buttons | Where-Object { $_.Current.Name -ne $s.other -and $null -ne (Is-On $_) })
 }
 
@@ -833,8 +861,16 @@ function Make-Exact($w, $card, $s, $labels) {
   $hows = @()
   foreach ($label in $labels) {
     $option = Find-Option $card $label
-    if (-not $option) { Fail 'not-found' 'option not on screen' }
-    $hows += Set-Toggle $w $option $true
+    if (-not $option) { Fail 'not-found' ('option not on screen; the card has: ' + (Card-Names $card)) }
+    try { $hows += Set-Toggle $w $option $true } catch {
+      if ("$($_.Exception.Message)" -notmatch '^DESK:(menu-failed|toggle-failed):') { throw }
+      # Claude 19.39 sends a single choice as soon as it is picked: the card is gone, so the
+      # wait for the option to show as on, and the click after it, found nothing (office 12/22:
+      # the answer arrived, the phone was told it failed).
+      $names = Card-Names $card
+      if (-not $names) { $script:PickSent = $true; return @($hows + 'pick:sent') }
+      Fail 'menu-failed' ('an option has no position on screen; the card has: ' + $names)
+    }
   }
   foreach ($b in (Card-Options $card $s)) {
     $n = $b.Current.Name
@@ -909,15 +945,38 @@ function Answer-Questions($w, $page, $s, $questions) {
       # "Other" first: in a single-choice question it clears the chosen option itself, which
       # cannot be switched off on its own (live 10/27).
       if ($q.other) { $hows += Open-Other $w $card $s }
-      $hows += Make-Exact $w $card $s $labels
+      $script:PickSent = $false
+      try { $hows += Make-Exact $w $card $s $labels } catch {
+        if ("$($_.Exception.Message)" -match '^DESK:' -or (Card-Names $card)) { throw }
+        $script:PickSent = $true
+      }
+      # A single choice sent by its pick (Claude 19.39): the card is gone, nothing to press.
+      if ($script:PickSent -or (-not $q.other -and -not (Card-Names $card))) { $hows += 'pick:sent'; continue }
       if ($q.other) {
         $edit = Card-Edit $card
         if (-not $edit) { Fail 'toggle-failed' 'the other text box went away' }
         Paste-Text $w $edit $q.other
       }
       $name = if ($qi -eq $count - 1) { $s.submit } else { $s.next }
-      $button = Find-ByName $card $CT::Button $name
-      if (-not $button) { Fail 'not-found' "no '$name' button on the card" }
+      # Claude 19.39 renamed the card's submit button and keeps it outside the question's group
+      # (office 12/22: the options were ticked, then "no submit button on the card"; next to
+      # skip sat the renamed one): every known name, looked for a few levels up.
+      $names = @($name)
+      if ($qi -eq $count - 1 -and $s.submit_alt) { $names += @($s.submit_alt) }
+      $button = $null
+      $around = $card
+      $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+      for ($up = 0; $up -le 4 -and -not $button; $up++) {
+        if ($up -gt 0) { $around = $walker.GetParent($around) }
+        if (-not $around) { break }
+        foreach ($n in $names) { if (-not $button) { $button = Find-ByName $around $CT::Button $n } }
+      }
+      if (-not $button) {
+        $buttons = @()
+        if ($around) { foreach ($b in $around.FindAll($Tree::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button)))) { if ($b.Current.Name) { $buttons += $b.Current.Name } } }
+        $list = ($buttons -join ' | ')
+        Fail 'not-found' ("no '$name' button on the card; buttons around it: " + $list.Substring(0, [Math]::Min(600, $list.Length)))
+      }
       Scroll-To $button
       if (-not (Invoke-Element $button)) { Fail 'not-invokable' 'the card button could not be pressed' }
       # Claude 4.4212's card ignores the Invoke (the options toggled, the question stayed; phone
