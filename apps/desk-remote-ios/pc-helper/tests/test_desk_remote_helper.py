@@ -1266,7 +1266,7 @@ class DrivingTests(FakeEnvironment):
         status = runner.status(body['id'])
         self.assertEqual((status['state'], status['verified'], status['title']), ('done', True, '幫我看一下 README'))
         self.assertTrue(h.CODEX_ID.match(status['sessionId']))
-        self.assertEqual(driver.calls[-1], ('new_send', 'codex', '新對話'))
+        self.assertEqual(driver.calls[-1], ('new_send', 'codex', '在專案外開啟新對話'))
         body = runner.submit('new', 'codex', None, {'text': 'x', 'project': 'demo-app'})[1]
         run_all(runner)
         self.assertEqual(driver.calls[-1], ('new_send', 'codex', '在 demo-app 中開始新對話'))
