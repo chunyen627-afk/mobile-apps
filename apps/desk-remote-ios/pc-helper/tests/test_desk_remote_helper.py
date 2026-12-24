@@ -174,7 +174,7 @@ class CliConversationTests(FakeEnvironment):
         rows = [{'type': 'session-owner'},
                 dict(base, type='user', isMeta=True, message={'role': 'user', 'content': '內部說明'}),
                 dict(base, type='user', message={'role': 'user', 'content': text}),
-                dict(base, type='assistant', message={'role': 'assistant', 'model': 'claude-opus-5-6', 'stop_reason': 'end_turn',
+                dict(base, type='assistant', effort='max', message={'role': 'assistant', 'model': 'claude-opus-5-6', 'stop_reason': 'end_turn',
                                                       'content': [{'type': 'text', 'text': '連結都正常'}]})]
         path.write_text('\n'.join(json.dumps(r, ensure_ascii=False) for r in rows + list(extra)) + '\n', encoding='utf-8')
         when = time.time() - minutes * 60
@@ -213,9 +213,9 @@ class CliConversationTests(FakeEnvironment):
         page = hub.events('claude', session, 0, '', 0)
         self.assertEqual([(e['kind'], e['text']) for e in page['events']],
                          [('user', '檢查 README 的連結'), ('assistant', '連結都正常')])
-        self.assertEqual((page['meta']['permission'], page['meta']['modelId']), (h.CLI_LABEL, 'claude-opus-5-6'))
+        self.assertEqual([page['meta'][k] for k in ('permission', 'modelId', 'effort')], [h.CLI_LABEL, 'claude-opus-5-6', '最高'])
         before = len(driver.calls)
-        for kind, payload in (('send', {'text': 'x'}), ('open', {}), ('stop', {})):
+        for kind, payload in (('send', {'text': 'x'}), ('open', {}), ('stop', {}), ('effort', {'effort': '高'})):
             code, body = runner.submit(kind, 'claude', session, payload)
             self.assertEqual((code, body['error']), (400, 'cli-read-only'), kind)
         self.assertEqual((len(driver.calls), runner.queue), (before, type(runner.queue)()))

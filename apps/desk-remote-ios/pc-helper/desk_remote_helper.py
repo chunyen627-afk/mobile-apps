@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.120'
+VERSION = '0.5.121'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -813,6 +813,7 @@ class ClaudeParser:
         self.plan = None  # the task list under the latest message: [{'content', 'status'}]
         self.model = None
         self.context = None  # tokens the last reply was given: its input plus cache reads and writes
+        self.effort = None   # the last reply's, for a command-line conversation (no desktop file says it)
 
     def feed(self, obj):
         kind = obj.get('type')
@@ -890,6 +891,8 @@ class ClaudeParser:
                 self.context = total
         if isinstance(message.get('model'), str) and message['model'].startswith('claude-'):
             self.model = message['model']  # not '<synthetic>' (local notices)
+            if isinstance(obj.get('effort'), str):
+                self.effort = obj['effort']
         for block in content or []:
             if not isinstance(block, dict):
                 continue
@@ -1496,7 +1499,7 @@ class ClaudeSource:
         folder = self.sessions_dir()
         data = self.metadata(os.path.join(folder, f'{session_id}.json')) if folder and CLAUDE_ID.match(session_id) else None
         model_id = (data or {}).get('model') or parser.model
-        effort = (data or {}).get('effort')
+        effort = data.get('effort') if data else parser.effort
         mode = (data or {}).get('permissionMode')
         label = self.PERMISSION_LABELS.get(mode, mode) if data or not self.cli_path(session_id) else CLI_LABEL
         return {'model': model_label(model_id), 'modelId': model_id, 'effort': EFFORT_LABELS.get(effort, effort),
