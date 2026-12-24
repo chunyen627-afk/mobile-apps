@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.119'
+VERSION = '0.5.120'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -51,6 +51,9 @@ FIRST_PAGE = 150                   # events sent when the app opens a conversati
 MAX_PAGE = 300
 MAX_WAIT = 25                      # long-poll seconds
 ACTIVE_SECONDS = 90                # a transcript written this recently counts as active
+CLI_DAYS = 7                       # Claude Code command-line conversations older than this are not listed
+CLI_HEAD, CLI_TAIL = 512 * 1024, 128 * 1024  # bytes read of a transcript for who wrote it, and for its title
+CLI_LABEL = 'CLI（只能看）'          # shown where a desktop conversation shows its permission mode
 ITEM_LIMIT = 256 * 1024            # full text kept for an expanded tool output
 TEXT_LIMITS = {'user': 12000, 'assistant': 12000, 'tool_call': 600, 'tool_result': 1500, 'status': 600}
 
@@ -1406,6 +1409,7 @@ class ClaudeSource:
         self.context_windows = dict(CONTEXT_WINDOWS, **(context_windows or {}))
         self.cache = {}       # file path -> (mtime, parsed metadata)
         self.paths = {}       # cliSessionId -> transcript path
+        self.heads = {}       # transcript path -> (entrypoint, folder, first message), once known
         self.warning = None
 
     def account(self):
@@ -1451,7 +1455,9 @@ class ClaudeSource:
         if not folder or not CLAUDE_ID.match(session_id):
             return None
         data = self.metadata(os.path.join(folder, f'{session_id}.json'))
-        cli = str((data or {}).get('cliSessionId') or '')
+        if data is None:
+            return self.cli_path(session_id)
+        cli = str(data.get('cliSessionId') or '')
         if not CODEX_ID.match(cli):  # same UUID shape
             return None
         known = self.paths.get(cli)
@@ -1492,9 +1498,10 @@ class ClaudeSource:
         model_id = (data or {}).get('model') or parser.model
         effort = (data or {}).get('effort')
         mode = (data or {}).get('permissionMode')
+        label = self.PERMISSION_LABELS.get(mode, mode) if data or not self.cli_path(session_id) else CLI_LABEL
         return {'model': model_label(model_id), 'modelId': model_id, 'effort': EFFORT_LABELS.get(effort, effort),
                 'context': context_info(parser.context, self.context_window(model_id)),
-                'permission': self.PERMISSION_LABELS.get(mode, mode)}
+                'permission': label}
 
     def usage(self):
         """Plan limits the desktop app last read, from its plan-usage-history.json: the newest
@@ -1555,6 +1562,126 @@ class ClaudeSource:
                         'hasTranscript': path is not None,
                         'parent': parent if isinstance(parent, str) and CLAUDE_ID.match(parent) else None})
         return out
+
+    # Conversations of the Claude Code command line (typed in a terminal, or started by another
+    # program: Codex runs `claude -p`, office 12/24) have a transcript but no file of the desktop
+    # app, which never lists them. The phone shows them to read only (the user 12/24: 「可以用手機
+    # 整合連CLI的對話也看的到嗎」「先做只能看」): no window has them, so list_sessions, which decides
+    # what is opened, typed into and notified, leaves them out, and info() knows none.
+    # Their id is `local_` + the transcript's UUID, the shape the phone and the routes know.
+
+    def transcript_head(self, path):
+        """(entrypoint, folder, first message) from the start of a transcript; None until written."""
+        path = str(path)
+        if path in self.heads:
+            return self.heads[path]
+        entry = folder = first = None
+        try:
+            with open(path, 'rb') as file:
+                lines = file.read(CLI_HEAD).split(b'\n')
+        except OSError:
+            return None
+        for line in lines:
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict) or not obj.get('entrypoint'):
+                continue
+            entry, folder = entry or obj['entrypoint'], folder or obj.get('cwd')
+            if entry == 'claude-desktop':
+                break  # hundreds of these: nothing more is needed
+            if obj.get('type') == 'user' and not obj.get('isMeta') and not obj.get('isSidechain'):
+                content = (obj.get('message') or {}).get('content')
+                texts = [content] if isinstance(content, str) else \
+                    [b.get('text', '') for b in content or [] if isinstance(b, dict) and b.get('type') == 'text']
+                first = next((s.strip('\ufeff \r\n\t') for s in texts if s.strip() and not is_noise(s)), None)
+                if first:
+                    break
+        if entry is None or (entry != 'claude-desktop' and first is None):
+            return (entry, folder, first) if entry else None  # still being written: read again
+        self.heads[path] = (entry, folder, first)
+        return self.heads[path]
+
+    @staticmethod
+    def transcript_title(path):
+        """The name Claude Code gave the conversation, or the person did, if it is near the end."""
+        names = {}
+        try:
+            with open(path, 'rb') as file:
+                file.seek(max(0, os.path.getsize(path) - CLI_TAIL))
+                lines = file.read().split(b'\n')
+        except OSError:
+            return None
+        for line in lines:
+            if b'-title"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and obj.get('type') in ('ai-title', 'custom-title'):
+                names[obj['type']] = obj.get('customTitle') or obj.get('aiTitle')
+        return names.get('custom-title') or names.get('ai-title')
+
+    @staticmethod
+    def is_cli(head):
+        return bool(head) and (head[0] == 'cli' or str(head[0]).startswith('sdk-'))
+
+    def desktop_transcripts(self):
+        """The transcript UUIDs of every desktop conversation, of any account, archived too: one of
+        them continued from the command line stays the desktop's."""
+        out = set()
+        for name in glob.glob(str(self.data_root / 'claude_*' / 'claude-code-sessions' / '*' / '*' / 'local_*.json')):
+            out.add(str((self.metadata(name) or {}).get('cliSessionId') or ''))
+        return out
+
+    def cli_path(self, session_id):
+        """The transcript behind a command-line conversation's id, None for any other id."""
+        if not CLAUDE_ID.match(session_id):
+            return None
+        uuid = session_id[len('local_'):]
+        path = self.paths.get(uuid)
+        if path is None or not path.exists():
+            found = glob.glob(str(self.projects_dir / '*' / f'{uuid}.jsonl'))
+            if not found:
+                return None
+            path = Path(max(found, key=_mtime))
+        if not self.is_cli(self.transcript_head(path)):
+            return None
+        self.paths[uuid] = path
+        return path
+
+    def cli_sessions(self, limit, now=None):
+        now = now or time.time()
+        found = [(_mtime(name), name) for name in glob.glob(str(self.projects_dir / '*' / '*.jsonl'))]
+        found = sorted((f for f in found if now - f[0] < CLI_DAYS * 86400), reverse=True)
+        desktop, out = self.desktop_transcripts(), []
+        for written, name in found:
+            uuid = Path(name).stem
+            if len(out) >= limit:
+                break
+            if not CODEX_ID.match(uuid) or uuid in desktop:
+                continue
+            head = self.transcript_head(name)
+            if not self.is_cli(head):
+                continue
+            title = ' '.join((self.transcript_title(name) or head[2] or '（未命名）').split())
+            out.append({'id': f'local_{uuid}', 'title': title if len(title) <= 60 else title[:59] + '…',
+                        'folder': folder_name(head[1]), 'updatedAt': iso(written),
+                        'status': 'active' if now - written < ACTIVE_SECONDS else 'idle',
+                        'permission': CLI_LABEL, 'hasTranscript': True, 'parent': None})
+        return out
+
+
+def phone_sessions(source, limit):
+    """What the phone lists: the desktop app's conversations and, where the source has them, the
+    command line's, newest first."""
+    rows = source.list_sessions(limit)
+    extra = source.cli_sessions(limit) if hasattr(source, 'cli_sessions') else []
+    if not extra:
+        return rows
+    return sorted(rows + extra, key=lambda row: row.get('updatedAt') or '', reverse=True)[:limit]
 
 
 class CodexSource:
@@ -2778,7 +2905,7 @@ class Hub:
         out = []
         for app, source in self.sources.items():
             try:
-                rows = [row for row in source.list_sessions(10) if row.get('updatedAt')]
+                rows = [row for row in phone_sessions(source, 10) if row.get('updatedAt')]
             except (OSError, ValueError, sqlite3.Error):
                 logging.exception('recent conversations of %s failed', app)
                 rows = []
@@ -2850,7 +2977,7 @@ class Hub:
 
     def sessions(self, app, limit):
         source = self.sources[app]
-        return {'ok': True, 'app': app, 'sessions': source.list_sessions(limit), 'warning': source.warning}
+        return {'ok': True, 'app': app, 'sessions': phone_sessions(source, limit), 'warning': source.warning}
 
     def transcript(self, app, session_id):
         source = self.sources[app]
@@ -4530,6 +4657,9 @@ class ActionRunner:
         if kind in ('send', 'open', 'permission', 'answer', 'skip', 'model', 'effort', 'mode', 'stop', 'fast'):
             info = self.hub.info(app, session_id)
             if info is None:
+                source = self.hub.sources[app]
+                if hasattr(source, 'cli_path') and source.cli_path(session_id):
+                    return 400, error('cli-read-only', 'CLI 對話沒有視窗可以操作，手機只能看')
                 return 404, error('not-found', '找不到這個對話')
         if kind == 'answer':
             problem = self.check_answers(app, session_id, payload)

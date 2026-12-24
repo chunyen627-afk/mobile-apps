@@ -162,6 +162,68 @@ class ClaudeTests(FakeEnvironment):
             self.assertIsNone(self.sources['claude'].transcript_path(bad))
 
 
+class CliConversationTests(FakeEnvironment):
+    """Claude Code command-line conversations are on the phone to read only (12/24)."""
+    CLI = 'c1c1c1c1-0000-4000-8000-00000000000%d'
+
+    def write(self, number, entrypoint, text='檢查 README 的連結', minutes=0, extra=(), folder='demo-app'):
+        uuid = self.CLI % number
+        path = self.fake.root / 'pc' / 'claude-projects' / 'C--work-demo-app' / f'{uuid}.jsonl'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        base = {'entrypoint': entrypoint, 'cwd': 'C:\\work\\' + folder, 'timestamp': '2026-12-24T02:00:00Z'}
+        rows = [{'type': 'session-owner'},
+                dict(base, type='user', isMeta=True, message={'role': 'user', 'content': '內部說明'}),
+                dict(base, type='user', message={'role': 'user', 'content': text}),
+                dict(base, type='assistant', message={'role': 'assistant', 'model': 'claude-opus-5-6', 'stop_reason': 'end_turn',
+                                                      'content': [{'type': 'text', 'text': '連結都正常'}]})]
+        path.write_text('\n'.join(json.dumps(r, ensure_ascii=False) for r in rows + list(extra)) + '\n', encoding='utf-8')
+        when = time.time() - minutes * 60
+        os.utime(path, (when, when))
+        return f'local_{uuid}'
+
+    def test_listed_with_the_desktops_and_kept_out_of_everything_else(self):
+        source = self.sources['claude']
+        desktop = [r['id'] for r in source.list_sessions(50)]
+        typed = self.write(1, 'cli', minutes=1, extra=[{'type': 'ai-title', 'aiTitle': '連結檢查'}])
+        started = self.write(2, 'sdk-cli', text='\ufeff第一行\n第二行' + '很長' * 60, minutes=5, folder='tool')
+        self.write(3, 'claude-desktop')                                  # a desktop one whose file is gone
+        self.write(4, 'cli', minutes=(h.CLI_DAYS + 1) * 1440)            # too old
+        owned = source.metadata(os.path.join(source.sessions_dir(), f'{A}.json'))['cliSessionId']
+        self.assertIn(owned, source.desktop_transcripts())
+        rows = {r['id']: r for r in source.cli_sessions(50)}
+        self.assertEqual(list(rows), [typed, started])
+        self.assertEqual((rows[typed]['title'], rows[typed]['folder'], rows[typed]['status'], rows[typed]['permission']),
+                         ('連結檢查', 'demo-app', 'active', h.CLI_LABEL))
+        self.assertTrue(rows[started]['title'].startswith('第一行 第二行') and len(rows[started]['title']) == 60)
+        self.assertEqual((rows[started]['folder'], rows[started]['status']), ('tool', 'idle'))
+        hub, _, _, _ = drive(self.fake)
+        listed = hub.sessions('claude', 50)['sessions']
+        self.assertEqual({r['id'] for r in listed}, set(desktop) | {typed, started})
+        self.assertEqual([r['updatedAt'] for r in listed], sorted((r['updatedAt'] for r in listed), reverse=True))
+        self.assertEqual(len(hub.sessions('claude', 2)['sessions']), 2)
+        self.assertIn(typed, [r['id'] for r in hub.recent()])
+        self.assertEqual([r['id'] for r in hub.sources['claude'].list_sessions(50)], desktop)
+        # The desktop's own conversation, continued from the command line, is not listed twice.
+        source.metadata(os.path.join(source.sessions_dir(), f'{A}.json'))['cliSessionId'] = self.CLI % 1
+        self.assertEqual([r['id'] for r in source.cli_sessions(50)], [started])
+
+    def test_it_can_be_read_but_nothing_is_sent_to_it(self):
+        session = self.write(1, 'sdk-cli')
+        hub, driver, _, runner = drive(self.fake)
+        page = hub.events('claude', session, 0, '', 0)
+        self.assertEqual([(e['kind'], e['text']) for e in page['events']],
+                         [('user', '檢查 README 的連結'), ('assistant', '連結都正常')])
+        self.assertEqual((page['meta']['permission'], page['meta']['modelId']), (h.CLI_LABEL, 'claude-opus-5-6'))
+        before = len(driver.calls)
+        for kind, payload in (('send', {'text': 'x'}), ('open', {}), ('stop', {})):
+            code, body = runner.submit(kind, 'claude', session, payload)
+            self.assertEqual((code, body['error']), (400, 'cli-read-only'), kind)
+        self.assertEqual((len(driver.calls), runner.queue), (before, type(runner.queue)()))
+        unknown = 'local_' + self.CLI % 9
+        self.assertEqual(runner.submit('send', 'claude', unknown, {'text': 'x'})[0], 404)
+        self.assertIsNone(hub.events('claude', 'local_' + self.CLI % 8, 0, '', 0))
+
+
 class CodexTests(FakeEnvironment):
     def test_database_list_hides_subthreads_and_archived(self):
         rows = self.sources['codex'].list_sessions(50)
