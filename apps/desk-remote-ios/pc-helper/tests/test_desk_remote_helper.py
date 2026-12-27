@@ -1930,6 +1930,11 @@ for line in sys.stdin:
         # Within a day the weekday is left out (live 11/15): the next such time.
         self.assertEqual(h.clock_reset('於 上午5:10 重設', read), h.datetime(2026, 10, 29, 5, 10).timestamp())
         self.assertEqual(h.clock_reset('於 下午11:50 重設', read), h.datetime(2026, 10, 28, 23, 50).timestamp())
+        # A date when the week has just begun (Claude 20.3155, 12/28), also across the new year.
+        self.assertEqual(h.clock_reset('11月3日 上午11:00 重設', read), h.datetime(2026, 11, 3, 11, 0).timestamp())
+        december = h.datetime(2026, 12, 28, 7, 17).timestamp()
+        self.assertEqual(h.clock_reset('1月3日 上午11:00 重設', december), h.datetime(2027, 1, 3, 11, 0).timestamp())
+        self.assertIsNone(h.clock_reset('13月3日 上午11:00 重設', december))
         rows = [{'label': '5 小時限制', 'percent': 6, 'reset': '週四上午2:20 重設'},
                 {'label': '每週 · Fable', 'percent': 53, 'reset': '週日上午11:00 重設'},
                 {'label': '每週', 'percent': 62, 'reset': '週日上午11:00 重設'}]

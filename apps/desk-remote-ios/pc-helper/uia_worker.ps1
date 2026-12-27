@@ -472,6 +472,27 @@ function Set-PrivateText($text) {
   [System.Windows.Forms.Clipboard]::SetDataObject($obj, $true)
 }
 
+# Puts the keyboard focus in the message box, trying for about two seconds: one try was not enough
+# (home PC 12/28: the box did not take it, the same send went through 18 seconds later). Each
+# further try brings the window back to the front if it left it and looks the box up again in
+# $scope, the same page. Returns the box that has the focus, or nothing.
+function Focus-Box($w, $scope, $edit, $editName) {
+  for ($try = 0; $try -lt 5; $try++) {
+    if ($try -gt 0) {
+      Start-Sleep -Milliseconds 150
+      if ([DeskWin]::GetForegroundWindow() -ne [IntPtr]$w.Current.NativeWindowHandle) { Bring-Front $w }
+      try { $again = Find-ByName $scope $CT::Edit $editName } catch { $again = $null }
+      if ($again) { $edit = $again }
+    }
+    try {
+      $edit.SetFocus()
+      Start-Sleep -Milliseconds 300
+      if ($edit.Current.HasKeyboardFocus) { return $edit }
+    } catch { }
+  }
+  return $null
+}
+
 # Pastes into the message box of $scope (the expected page) and presses Enter only after the box
 # reads back the pasted text, when it can be read at all. A box found elsewhere in the window
 # (a page still being replaced after a switch) is never used.
@@ -484,9 +505,8 @@ function Paste-Send($w, $scope, $editName, $text, $imagePaths = @()) {
   $probe = (($text -replace '\s', '')).Substring(0, [Math]::Min(12, ($text -replace '\s', '').Length))
   try {
     Bring-Front $w
-    $edit.SetFocus()
-    Start-Sleep -Milliseconds 300
-    if (-not $edit.Current.HasKeyboardFocus) { Fail 'focus-failed' 'the message box did not take focus' }
+    $edit = Focus-Box $w $scope $edit $editName
+    if (-not $edit) { Fail 'focus-failed' 'the message box did not take focus' }
     # An empty Codex box reads back its placeholder, which is also its name (found live 10/27).
     # Unsent text already there is replaced: the phone's message always wins (the user's rule
     # 10/31; before that the send stopped with box-not-empty).
@@ -579,9 +599,9 @@ function Probe-Typing($w, $edit, $editName, $text) {
   $hwnd = [IntPtr]$w.Current.NativeWindowHandle
   try {
     Bring-Front $w
-    $edit.SetFocus()
-    Start-Sleep -Milliseconds 300
-    $out.focus = [bool]$edit.Current.HasKeyboardFocus
+    $box = Focus-Box $w $w $edit $editName
+    if ($box) { $edit = $box }
+    $out.focus = [bool]$box
     if (-not $out.focus -or [DeskWin]::GetForegroundWindow() -ne $hwnd) { $out.error = 'focus-failed'; return $out }
     $draft = Box-Text $edit
     if ($draft -and $draft.Trim() -and $draft.Trim() -ne $editName.Trim()) { $out.draft = $true } else { $draft = $null }

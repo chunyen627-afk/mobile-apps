@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # elevate.py sits next to this file, also under -I
 import elevate  # noqa: E402
 
-VERSION = '0.5.121'
+VERSION = '0.5.122'
 APPS = ('claude', 'codex')
 UTC = timezone.utc
 
@@ -205,17 +205,28 @@ def card_label(name):
 def clock_reset(text, read_at):
     """'週四上午2:20 重設' read at `read_at` -> the next such local time's epoch seconds, or None.
     Within a day Claude leaves the weekday out: '於 上午11:00 重設' (live 11/15, the phone lost
-    Claude's countdown) is the next 11:00."""
-    match = re.fullmatch(r'(?:於\s*)?(?:週([一二三四五六日])\s*)?(上午|下午)?\s*(\d{1,2}):(\d{2})\s*重設', (text or '').strip())
+    Claude's countdown) is the next 11:00. A week that has just begun is given as a date:
+    '1月3日 上午11:00 重設' (Claude 20.3155, home PC 12/28)."""
+    match = re.fullmatch(r'(?:於\s*)?(?:週([一二三四五六日])\s*|(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*)?'
+                         r'(上午|下午)?\s*(\d{1,2}):(\d{2})\s*重設', (text or '').strip())
     if not match:
         return None
     day = WEEKDAYS.index(match.group(1)) if match.group(1) else None
-    half, hour, minute = match.group(2), int(match.group(3)), int(match.group(4))
+    half, hour, minute = match.group(4), int(match.group(5)), int(match.group(6))
     if half == '下午' and hour < 12:
         hour += 12
     elif half == '上午' and hour == 12:
         hour = 0
     start = datetime.fromtimestamp(read_at)
+    if match.group(2):
+        for year in (start.year, start.year + 1):  # read in December, a January date is next year's
+            try:
+                candidate = datetime(year, int(match.group(2)), int(match.group(3)), hour, minute)
+            except ValueError:
+                continue
+            if candidate.timestamp() > read_at - 60:
+                return candidate.timestamp()
+        return None
     for ahead in range(8):
         candidate = (start + timedelta(days=ahead)).replace(hour=hour, minute=minute, second=0, microsecond=0)
         if day in (None, candidate.weekday()) and candidate.timestamp() > read_at - 60:
